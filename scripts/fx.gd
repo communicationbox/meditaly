@@ -3,6 +3,8 @@ extends Node3D
 ## Effetti lato client: detriti, proiettili, frecce, forme di formaggio, cupole, scosse.
 
 const MAX_DEBRIS := 2200
+## In grafica Leggera ne bastano meno: un crollo resta pieno di sassi.
+const MAX_DEBRIS_LIGHT := 900
 const GRAV := 30.0
 
 var flying_king: Node3D = null  # il re in volo, seguito dall'inquadratura
@@ -19,6 +21,7 @@ var dcol := PackedColorArray()
 var dgrav := PackedFloat32Array()
 var dsize := PackedFloat32Array()
 var dn := 0
+var _max_debris := MAX_DEBRIS
 var projectiles: Dictionary = {}
 var wheel_nodes: Dictionary = {}
 var arrows: Array = []
@@ -48,7 +51,8 @@ func setup(g: Node) -> void:
 	dmm.visible_instance_count = 0
 	var mi := MultiMeshInstance3D.new()
 	mi.multimesh = dmm
-	mi.custom_aabb = AABB(Vector3(-100, -50, -100), Vector3(Defs.WX + 200, 300, Defs.WZ + 200))
+	# niente ombre: sono tanti, piccoli e veloci, e ognuno costerebbe un'altra passata nella mappa d'ombra
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var mat := StandardMaterial3D.new()
 	mat.vertex_color_use_as_albedo = true
 	mat.vertex_color_is_srgb = true
@@ -68,7 +72,7 @@ func setup(g: Node) -> void:
 	arrow_mm.visible_instance_count = 0
 	var ami := MultiMeshInstance3D.new()
 	ami.multimesh = arrow_mm
-	ami.custom_aabb = mi.custom_aabb
+	ami.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(ami)
 	for k in 8:
 		var l := OmniLight3D.new()
@@ -77,6 +81,13 @@ func setup(g: Node) -> void:
 		l.light_color = Color(1.0, 0.65, 0.3)
 		add_child(l)
 		flash_pool.append(l)
+	_build_meshes()
+	add_to_group("gfx")
+	apply_gfx()
+
+
+## Proiettili, mucche e forme di formaggio: mesh e materiali condivisi da tutti i colpi.
+func _build_meshes() -> void:
 	var st := SphereMesh.new()
 	st.radius = 0.8
 	st.height = 1.6
@@ -113,8 +124,46 @@ func setup(g: Node) -> void:
 	meshes["cheese"] = models.parmigiano(4.0)
 
 
+## Primo uso senza scatti: la prima volta che un materiale nuovo va in scena Godot ne prepara
+## shader e pipeline, e a metà partita (la prima meteora, la prima cupola, il primo pentolone) si
+## sente. Qui ogni effetto si mette in scena una volta durante il caricamento, minuscolo davanti
+## alla telecamera che c'è (quella del menu mentre VoxelWorld.prebuild_step prepara il mondo),
+## e dopo qualche fotogramma sparisce. Senza finestra non fa niente.
+static func prewarm_shaders(from: Node) -> void:
+	if DisplayServer.get_name() == "headless" or not from.is_inside_tree():
+		return
+	var cam := from.get_viewport().get_camera_3d()
+	if cam == null:
+		return
+	var w := Fx.new()  # solo contenitore: niente setup, niente _process
+	w.name = "PrewarmFx"
+	w.position = Vector3(0, 0, -4)
+	w.scale = Vector3.ONE * 0.001
+	cam.add_child(w)
+	w.set_process(false)  # dopo add_child: entrando nell'albero Godot lo riaccende da solo
+	w._build_meshes()
+	var parts: Array = [[Defs.SHOT_METEOR, null], [Defs.SHOT_STONE, null], [Defs.SHOT_BALL, null], [Defs.SHOT_COW, "cowmat"], ["cheese", "cowmat"]]
+	for pt: Array in parts:
+		var mi := MeshInstance3D.new()
+		mi.mesh = w.meshes[pt[0]]
+		if pt[1] != null:
+			mi.material_override = w.meshes[pt[1]]
+		w.add_child(mi)
+	var dome := MeshInstance3D.new()
+	dome.mesh = SphereMesh.new()
+	dome.material_override = dome_material()
+	w.add_child(dome)
+	w._make_flag(Color(0.8, 0.2, 0.2))  # il pentolone di raduno, con fuoco, anello e nonna
+	w.get_tree().create_timer(0.4).timeout.connect(w.queue_free)
+
+
+## Qualità grafica (vedi Settings.apply_gfx): in Leggera meno detriti in aria.
+func apply_gfx() -> void:
+	_max_debris = MAX_DEBRIS_LIGHT if Settings.gfx == Settings.GFX_LIGHT else MAX_DEBRIS
+
+
 func _spawn_debris(p: Vector3, v: Vector3, col: Color, life: float, grav := GRAV, size := 0.45) -> void:
-	if dn >= MAX_DEBRIS:
+	if dn >= _max_debris:
 		return
 	var i := dn
 	dn += 1
@@ -188,7 +237,7 @@ func flash(p: Vector3, energy: float) -> void:
 	var l := flash_pool[flash_i]
 	flash_i = (flash_i + 1) % flash_pool.size()
 	l.global_position = p + Vector3(0, 2, 0)
-	l.light_energy = energy
+	l.light_energy = energy * (0.35 if Settings.soft_flashes else 1.0)  # «Lampi ridotti»
 
 
 func _shake_at(p: Vector3, amount: float) -> void:
@@ -314,16 +363,7 @@ func event(kind: String, p: Vector3, a: float) -> void:
 			sfx.play("horn", p, 10.0, 0.0)
 
 
-func _add_dome(p: Vector3, life: float) -> void:
-	var mi := MeshInstance3D.new()
-	var sp := SphereMesh.new()
-	sp.radius = 20.0
-	sp.height = 40.0
-	sp.radial_segments = 28
-	sp.rings = 14
-	mi.mesh = sp
-	var sh := Shader.new()
-	sh.code = """
+const DOME_SHADER := """
 shader_type spatial;
 render_mode blend_add, unshaded, cull_back, depth_draw_never;
 void fragment() {
@@ -333,9 +373,28 @@ void fragment() {
 	ALPHA = rim * 0.5 + rim * bands * 0.1;
 }
 """
-	var mat := ShaderMaterial.new()
-	mat.shader = sh
-	mi.material_override = mat
+static var _dome_mat: ShaderMaterial
+
+
+## Il materiale della cupola, uno solo per tutte (lo shader si compila una volta).
+static func dome_material() -> ShaderMaterial:
+	if _dome_mat == null:
+		var sh := Shader.new()
+		sh.code = DOME_SHADER
+		_dome_mat = ShaderMaterial.new()
+		_dome_mat.shader = sh
+	return _dome_mat
+
+
+func _add_dome(p: Vector3, life: float) -> void:
+	var mi := MeshInstance3D.new()
+	var sp := SphereMesh.new()
+	sp.radius = 20.0
+	sp.height = 40.0
+	sp.radial_segments = 28
+	sp.rings = 14
+	mi.mesh = sp
+	mi.material_override = dome_material()
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(mi)
 	mi.global_position = p
@@ -457,6 +516,11 @@ func _process(dt: float) -> void:
 func _update_debris(dt: float) -> void:
 	var i := 0
 	var basis_i := Basis()
+	# il riquadro dei detriti vivi (custom_aabb della MultiMesh): fuori dall'inquadratura non si
+	# disegnano. Prima era grande quanto il mondo. Le istanze restano scritte una per una: un
+	# buffer unico riempito in GDScript, provato, costa di più delle due chiamate
+	var lo := Vector3(INF, INF, INF)
+	var hi := -lo
 	while i < dn:
 		dlife[i] -= dt
 		if dlife[i] <= 0.0:
@@ -485,7 +549,11 @@ func _update_debris(dt: float) -> void:
 		basis_i = Basis.from_euler(Vector3(dlife[i] * 5.0 + i, dlife[i] * 4.0, i * 0.7)).scaled(Vector3(s, s, s))
 		dmm.set_instance_transform(i, Transform3D(basis_i, p))
 		dmm.set_instance_color(i, dcol[i])
+		lo = lo.min(p)
+		hi = hi.max(p)
 		i += 1
+	if dn > 0:
+		dmm.custom_aabb = AABB(lo - Vector3.ONE * 1.5, hi - lo + Vector3.ONE * 3.0)
 	dmm.visible_instance_count = dn
 
 
@@ -527,6 +595,8 @@ func _update_wheels(dt: float) -> void:
 func _update_arrows(dt: float) -> void:
 	var i := arrows.size() - 1
 	var c := 0
+	var lo := Vector3(INF, INF, INF)
+	var hi := -lo
 	while i >= 0:
 		var a: Dictionary = arrows[i]
 		a.t = float(a.t) + dt
@@ -541,8 +611,12 @@ func _update_arrows(dt: float) -> void:
 			if dir.length() > 0.1:
 				var b := Basis.looking_at(dir.normalized(), Vector3.UP if absf(dir.normalized().y) < 0.99 else Vector3.RIGHT)
 				arrow_mm.set_instance_transform(c, Transform3D(b, pos))
+				lo = lo.min(pos)
+				hi = hi.max(pos)
 				c += 1
 		i -= 1
+	if c > 0:
+		arrow_mm.custom_aabb = AABB(lo - Vector3.ONE, hi - lo + Vector3.ONE * 2.0)
 	arrow_mm.visible_instance_count = c
 
 
@@ -969,6 +1043,9 @@ func bubble_at(p: Vector3, text: String, ink: Color) -> void:
 	bubbles.append({"node": l, "id": -1, "t": 0.0, "pos": p, "off": NAN, "life": 2.8 + text.length() * 0.03})
 
 
+const BUBBLE_MAX_W := 360.0
+
+
 func _bubble_label(text: String, ink: Color, bg: Color) -> Label:
 	var l := Label.new()
 	l.text = text
@@ -989,6 +1066,13 @@ func _bubble_label(text: String, ink: Color, bg: Color) -> Label:
 	sb.shadow_size = 2
 	sb.shadow_offset = Vector2(2, 3)
 	l.add_theme_stylebox_override("normal", sb)
+	# le frasi lunghe vanno a capo invece di allargare il fumetto oltre BUBBLE_MAX_W
+	var font := l.get_theme_font("font")
+	var w := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 20).x + sb.content_margin_left + sb.content_margin_right
+	if w > BUBBLE_MAX_W:
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		l.custom_minimum_size.x = BUBBLE_MAX_W
+		l.size = Vector2(BUBBLE_MAX_W, 0)  # l'altezza minima si misura su questa larghezza
 	return l
 
 

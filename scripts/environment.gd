@@ -29,9 +29,34 @@ void fragment() {
 }
 """
 
+## Grafica Leggera: niente lettura della profondità dello schermo (costa una copia del depth
+## buffer a ogni fotogramma) e mare opaco. Il colore è quello del largo; lungo la costa niente
+## schiuma né trasparenza, ma onde e riflessi restano.
+const WATER_SHADER_LIGHT := """
+shader_type spatial;
+render_mode blend_mix, cull_back, specular_schlick_ggx;
+varying vec3 wpos;
+void vertex() { wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; }
+void fragment() {
+	vec2 cell = floor(wpos.xz);
+	float w1 = sin(cell.x * 0.35 + TIME * 1.1) * cos(cell.y * 0.28 - TIME * 0.8);
+	float w2 = sin((cell.x + cell.y) * 0.13 + TIME * 0.5);
+	float wave = w1 * 0.5 + w2 * 0.5;
+	vec3 col = mix(vec3(0.10, 0.62, 0.66), vec3(0.02, 0.20, 0.42), 0.7);
+	col += vec3(0.02, 0.04, 0.05) * wave;
+	ALBEDO = col;
+	ROUGHNESS = 0.18;
+	SPECULAR = 0.55;
+	NORMAL = normalize((VIEW_MATRIX * vec4(wave * 0.05, 1.0, w2 * 0.05, 0.0)).xyz);
+}
+"""
+
 
 var sun: DirectionalLight3D
 var env: Environment
+var water_mat: ShaderMaterial
+var _water_full: Shader
+var _water_light: Shader
 
 
 func _ready() -> void:
@@ -77,19 +102,25 @@ func _ready() -> void:
 	pm.size = Vector2(6000, 6000) * Defs.MAP_SCALE
 	sea.mesh = pm
 	sea.position = Vector3(Defs.WX / 2.0, Defs.SEA + 0.3, Defs.WZ / 2.0)
-	var sh := Shader.new()
-	sh.code = WATER_SHADER
+	_water_full = Shader.new()
+	_water_full.code = WATER_SHADER
+	_water_light = Shader.new()
+	_water_light.code = WATER_SHADER_LIGHT
 	var mat := ShaderMaterial.new()
-	mat.shader = sh
+	mat.shader = _water_full
+	water_mat = mat
 	sea.material_override = mat
 	sea.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(sea)
 	apply_gfx()
 
 
-## Qualità grafica (vedi Settings.apply_gfx): in Leggera niente bagliore e ombre a una fascia, più corte.
+## Qualità grafica (vedi Settings.apply_gfx): in Leggera niente bagliore e ombre a una fascia, più
+## corte, mare senza lettura della profondità e nebbia senza prospettiva aerea.
 func apply_gfx() -> void:
 	var light := Settings.gfx == Settings.GFX_LIGHT
 	env.glow_enabled = not light
+	env.fog_aerial_perspective = 0.0 if light else 0.4
+	water_mat.shader = _water_light if light else _water_full
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL if light else DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 	sun.directional_shadow_max_distance = 300.0 if light else 420.0

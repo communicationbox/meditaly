@@ -187,7 +187,7 @@ const UNITS := [
 	{"name": "Menestrello", "hp": 30, "dmg": 3, "range": 1.8, "speed": 8.0, "cd": 1.0, "cost": 35, "time": 4.0, "aggro": 8.0, "desc": "Canta malissimo: i nemici vicini combattono peggio"},
 ]
 ## Le picche dei fanti fermano la carica: contro i cavalieri fanno tanto di più.
-const PIKE_VS_HORSE := 2.2
+const PIKE_VS_HORSE := 1.7
 ## I dardi delle balestre passano l'armatura: contro i cavalieri fanno di più.
 const BOLT_VS_HORSE := 1.8
 ## A cavallo, dentro un cortile, si combina poco: i cavalieri fanno meno danno al re e alle botteghe.
@@ -279,13 +279,13 @@ const DRAPPO_GOAL := 600.0
 
 
 ## Quanto chiedono gli Este per il loro castello.
-const LORD_PRICE := 1500
+const LORD_PRICE := 800
 ## Il tributo del Giudice d'Arborea: fiorini, ogni quanti secondi, e per quanto resta offeso chi disturba.
 const TRIBUTE_GOLD := 40.0
 const TRIBUTE_EVERY := 120.0
 const TRIBUTE_GRUDGE := 300.0
 ## I Malatesta si arrendono a un'armata grande almeno così, e almeno TURNCOAT_RATIO volte la loro.
-const TURNCOAT_MIN := 100
+const TURNCOAT_MIN := 30
 const TURNCOAT_RATIO := 3
 
 

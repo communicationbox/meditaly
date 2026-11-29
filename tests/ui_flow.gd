@@ -7,6 +7,7 @@ var fails := 0
 
 
 func _init() -> void:
+	Settings.PATH = "user://prova_impostazioni.cfg"  # i progressi veri di chi gioca restano intatti
 	_run.call_deferred()
 
 
@@ -335,4 +336,4 @@ func _run() -> void:
 	await wait_frames(4)
 	check("Esci torna al menu", main.menu != null and is_instance_valid(main.menu))
 	print("FALLITI: ", fails)
-	quit(fails)
+	quit(mini(fails, 1))  # 256 errori darebbero 0: il codice di uscita è un byte

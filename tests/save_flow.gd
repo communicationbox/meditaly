@@ -86,5 +86,6 @@ func _run() -> void:
 		check("il tempo riparte da dove era", g2.sim.time >= t_before)
 		await shot(out, "sv_ripresa")
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(SaveGame.PATH))
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(SaveGame.PATH + ".bak"))
 	print("FALLITI: ", fails)
 	quit(1 if fails > 0 else 0)

@@ -31,7 +31,17 @@ const BATTLE_HOLD := 10.0
 
 var _player: AudioStreamPlayer
 var _sting: AudioStreamPlayer
-var _tw: Tween
+var _tw: Tween  # dissolvenze fra brani
+var _duck_tw: Tween  # la musica che si fa da parte sotto lo sting
+## Il volume del brano è dissolvenza + abbassamento: due tween separati non si pestano i piedi.
+var _fade_db := VOL_DB:
+	set(v):
+		_fade_db = v
+		_apply_volume()
+var _duck_db := 0.0:
+	set(v):
+		_duck_db = v
+		_apply_volume()
 var _loop := ""  # il brano che torna quando finisce (quello del momento)
 var _once := false  # sta suonando un brano da una volta sola (conquista, vittoria)
 var _mood := ""
@@ -40,11 +50,14 @@ var _battle_until := 0.0
 
 func _ready() -> void:
 	me = self
+	Settings.ensure_buses()
 	_player = AudioStreamPlayer.new()
+	_player.bus = Settings.BUS_MUSIC
 	_player.volume_db = VOL_DB
 	add_child(_player)
 	_player.finished.connect(_finished)
 	_sting = AudioStreamPlayer.new()
+	_sting.bus = Settings.BUS_MUSIC
 	_sting.volume_db = -4.0
 	add_child(_sting)
 
@@ -89,6 +102,8 @@ func mood(m: String) -> void:
 
 ## Hai preso un castello: Rejoicing una volta, poi si torna al brano del momento.
 func conquest() -> void:
+	if _mood == "fine":
+		return  # chi ha vinto ascolta il suo tema, non Rejoicing
 	_once = true
 	_play(CONQUEST)
 
@@ -110,11 +125,12 @@ func sting(mine: bool) -> void:
 		return
 	_sting.stream = st
 	_sting.play()
-	if _player.playing:
-		var tw := create_tween()
-		tw.tween_property(_player, "volume_db", VOL_DB - 18.0, 0.2)
-		tw.tween_interval(maxf(st.get_length() - 0.2, 0.5))
-		tw.tween_property(_player, "volume_db", VOL_DB, 1.0)
+	if _duck_tw != null and _duck_tw.is_valid():
+		_duck_tw.kill()
+	_duck_tw = create_tween()
+	_duck_tw.tween_property(self, "_duck_db", -18.0, 0.2)
+	_duck_tw.tween_interval(maxf(st.get_length() - 0.2, 0.5))
+	_duck_tw.tween_property(self, "_duck_db", 0.0, 1.0)
 
 
 func refresh() -> void:
@@ -141,16 +157,23 @@ func _play(path: String, fade := true) -> void:
 		_tw.kill()
 	if fade and _player.playing:
 		_tw = create_tween()
-		_tw.tween_property(_player, "volume_db", -40.0, FADE * 0.5)
+		_tw.tween_property(self, "_fade_db", -40.0, FADE * 0.5)
 		_tw.tween_callback(func() -> void: _start(st, true))
 	else:
 		_start(st, fade)
 
 
 func _start(st: AudioStream, fade: bool) -> void:
+	if not Settings.music:
+		return  # spenta durante la dissolvenza: non riparte
 	_player.stream = st
-	_player.volume_db = -40.0 if fade else VOL_DB
+	_fade_db = -40.0 if fade else VOL_DB
 	_player.play()
 	if fade:
 		_tw = create_tween()
-		_tw.tween_property(_player, "volume_db", VOL_DB, FADE)
+		_tw.tween_property(self, "_fade_db", VOL_DB, FADE)
+
+
+func _apply_volume() -> void:
+	if _player != null:
+		_player.volume_db = _fade_db + _duck_db

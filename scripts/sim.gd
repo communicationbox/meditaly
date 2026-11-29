@@ -141,6 +141,11 @@ const REPAIR_PER_SEC_ATTACKED := 10.0
 ## Primi due minuti di tregua: nessuna IA attacca, tutti hanno tempo di prepararsi.
 const TRUCE_TIME := 120.0
 const AI_GUARD := 4
+## Fin dove insegue chi non ha ordini, e oltre che distanza torna al suo posto quando non ha più nemici.
+const LEASH := 30.0
+## Secondi fra un potere e il successivo della stessa casata.
+const POWER_GAP := 6.0
+const LEASH_BACK := 8.0
 ## Fin dove l'IA guarda che soldati le mandano contro, per scegliere le reclute.
 const AI_HORSE_SEE := 160.0
 const AI_MIN_ARMY := 22
@@ -199,6 +204,7 @@ var procession_until := 0.0
 var palio_pos := Vector3.ZERO
 var palio_until := 0.0
 var say_cd := 0.0
+var _tick_n := 0
 var taunt_cd: Array = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
 ## Uno sfottò ogni tanto, non a raffica.
 const TAUNT_CD := 15.0
@@ -235,11 +241,17 @@ func story_setup(hero: int, setup: Dictionary) -> void:
 	castles[Campaign.HOME_CASTLE].owner = hero
 	castles[Campaign.HOME_CASTLE].name = Campaign.HOME_NAME
 	var ai_on: Array = setup.get("ai", [])
+	var ai_def: Array = setup.get("defend", [])
+	# la prima uscita dell'IA: se no partirebbe dopo 10-25 s qualunque sia l'aggressività
+	var first: float = float(setup.get("first_attack", 60.0 / maxf(ai_aggression, 0.1)))
 	for t in houses.size():
 		houses[t].pname = ""
 		houses[t].alive = t != Defs.NEUTRAL
 		if t != hero:
-			houses[t].ai = t in ai_on
+			houses[t].ai = t in ai_on or t in ai_def
+			houses[t].defend_only = t in ai_def  # difende il suo castello (mura, riparazioni, reclute) ma non esce
+			houses[t].only_vs = hero if bool(setup.get("hunt", true)) else -1  # nella storia ce l'hanno tutti col Conte
+			houses[t].army_t = first * rng.randf_range(0.9, 1.1)
 	var pn: Dictionary = setup.get("pnames", {})
 	for t: int in pn:
 		houses[t].pname = String(pn[t])
@@ -372,6 +384,10 @@ func setup(g: Node, castle_defs: Array) -> void:
 # ---------------------------------------------------------------- comandi
 func spawn_unit(type: int, team: int, p: Vector3) -> U:
 	var u := U.new()
+	var tries := 0
+	while by_id.has(next_uid) and tries < 60000:  # dopo il giro dei 60000 non si riusa un id ancora vivo
+		next_uid = next_uid + 1 if next_uid < 60000 else 1
+		tries += 1
 	u.id = next_uid
 	next_uid = next_uid + 1 if next_uid < 60000 else 1
 	u.type = type
@@ -590,6 +606,12 @@ func cmd_garrison(team: int, cid: int) -> void:
 		return
 	var slots: Array = c.slots.duplicate()
 	var ce: Vector3 = c.center
+	# i posti già presi da chi è di guardia restano suoi: niente balestrieri uno sopra l'altro
+	for g in ulist:
+		if g.garrison and g.pos.distance_to(ce) <= 45.0 + R:
+			for k in range(slots.size() - 1, -1, -1):
+				if (slots[k] as Vector3).distance_to(g.pos) < 0.6:
+					slots.remove_at(k)
 	for u in ulist:
 		if u.team != team or u.type != Defs.BALESTRIERE or u.garrison or slots.is_empty():
 			continue
@@ -609,6 +631,7 @@ func cmd_garrison(team: int, cid: int) -> void:
 		u.pos = s
 		u.garrison = true
 		u.has_order = false
+		u.home = u.pos  # il suo posto adesso è qui: il guinzaglio parte da dove si è fermato
 
 
 # ---------------------------------------------------------------- signorie minori
@@ -686,6 +709,9 @@ func cmd_buy(team: int, cid: int) -> void:
 	var c: Dictionary = castles[cid]
 	if team < 0 or team >= Defs.HOUSE_COUNT or _lord_trait(c) != "compra":
 		return
+	if bool(c.under_attack) or float(c.king_hp) < KING_HP * 0.95:
+		game.msg_house(team, "Gli Este non vendono sotto assedio: «Ripassate quando hanno smesso di tirarci addosso»", UiStyle.DANGER_TEXT)
+		return
 	if float(houses[team].gold) < Defs.LORD_PRICE:
 		game.msg_house(team, "Gli Este vogliono %d fiorini. In contanti" % Defs.LORD_PRICE, UiStyle.DANGER_TEXT)
 		return
@@ -761,7 +787,18 @@ func cmd_power(team: int, kind: int, p: Vector3, aim := Vector3.ZERO) -> void:
 		return
 	var h: Dictionary = houses[team]
 	var pw: Dictionary = Defs.POWERS[kind]
-	if h.faith < pw.cost or h.cd[kind] > 0.0 or not has_building(team, Defs.POWER_BUILDING[kind]):
+	if not has_building(team, Defs.POWER_BUILDING[kind]):
+		return
+	if h.faith < pw.cost:
+		game.msg_house(team, "%s: Fede insufficiente (%d su %d)" % [pw.name, int(h.faith), int(pw.cost)], UiStyle.DANGER_TEXT)
+		return
+	if h.cd[kind] > 0.0:
+		game.msg_house(team, "%s: pronto fra %d s" % [pw.name, ceili(h.cd[kind])], UiStyle.DANGER_TEXT)
+		return
+	# un potere alla volta: Vino, Terremoto e Mucche tutti insieme facevano un assalto quattro volte più forte
+	var gap := float(h.get("power_t", -999.0)) + POWER_GAP - time
+	if gap > 0.0:
+		game.msg_house(team, "Un potere alla volta: il prossimo fra %d s" % ceili(gap), UiStyle.DANGER_TEXT)
 		return
 	if time < procession_until:
 		game.msg_house(team, "Processione in corso: i poteri aspettano che passi il Santo", UiStyle.DANGER_TEXT)
@@ -771,6 +808,7 @@ func cmd_power(team: int, kind: int, p: Vector3, aim := Vector3.ZERO) -> void:
 		return
 	h.faith -= float(pw.cost)
 	h.cd[kind] = float(pw.cd)
+	h.power_t = time
 	if not stats.is_empty():
 		stats.powers[kind] += 1
 	if _concerns_humans(team, p):
@@ -963,7 +1001,8 @@ func tick(dt: float) -> void:
 		if ai_enabled and houses[_ai_i].ai and houses[_ai_i].alive:
 			_ai_tick(_ai_i, 2.0)
 	# integrità mura: un castello per tick
-	if int(time * Defs.SIM_HZ) % 8 == 0:
+	_tick_n += 1
+	if _tick_n % 8 == 0:  # contatore intero: con il tempo in virgola mobile qualche turno saltava
 		_integ_i = (_integ_i + 1) % castles.size()
 		_update_integrity(castles[_integ_i])
 
@@ -1190,6 +1229,7 @@ func cmd_special(team: int, p: Vector3) -> bool:
 
 func _stop_unit(u: U) -> void:
 	u.has_order = false
+	u.home = u.pos  # il suo posto adesso è qui: il guinzaglio parte da dove si è fermato
 	u.goal = -1
 	u.tgt = null
 
@@ -1344,6 +1384,7 @@ func _tick_unit(u: U, dt: float) -> void:
 			else:
 				u.vox_t = false
 				u.has_order = false
+				u.home = u.pos  # il suo posto adesso è qui: il guinzaglio parte da dove si è fermato
 		elif _is_siege(u):
 			if u.tgt != null:
 				aim = u.tgt.pos + Vector3(0, 1, 0)
@@ -1382,7 +1423,9 @@ func _tick_unit(u: U, dt: float) -> void:
 					_hurt(u.tgt, dmg, u.type)
 				_settle(u, dt)
 				return
-			if u.team != Defs.NEUTRAL or u.pos.distance_to(u.home) < 30.0:
+			# chi non ha ordini insegue solo fin dove lo tiene il guinzaglio: una guarnigione non si
+			# lascia tirare in campo aperto da un cavaliere che passa davanti alla porta
+			if u.has_order or u.pos.distance_to(u.home) < LEASH:
 				_move_to(u, u.tgt.pos, dt, d, false)
 				return
 
@@ -1396,6 +1439,7 @@ func _tick_unit(u: U, dt: float) -> void:
 			var bdist := Vector2(aim.x - u.pos.x, aim.z - u.pos.z).length()
 			if bdist <= range_ + 1.2:
 				u.has_order = false
+				u.home = u.pos  # il suo posto adesso è qui: il guinzaglio parte da dove si è fermato
 				u.yaw = atan2(aim.x - u.pos.x, aim.z - u.pos.z)
 				u.attacking = true
 				if u.cd <= 0.0:
@@ -1418,6 +1462,7 @@ func _tick_unit(u: U, dt: float) -> void:
 			# i balestrieri tirano dalla porta del mastio: da fuori non lo vedono
 			if kd <= reach and (not ranged or Vector2(kp.x - u.pos.x, kp.z - u.pos.z).normalized().dot(-Vector2((kc.dir as Vector3).x, (kc.dir as Vector3).z)) > 0.6 or kd < 3.0):
 				u.has_order = false
+				u.home = u.pos  # il suo posto adesso è qui: il guinzaglio parte da dove si è fermato
 				u.goal = -1
 				u.yaw = atan2(kp.x - u.pos.x, kp.z - u.pos.z)
 				u.attacking = true
@@ -1458,8 +1503,8 @@ func _tick_unit(u: U, dt: float) -> void:
 		else:
 			_move_to(u, u.target, dt, d, true)
 			return
-	elif u.team == Defs.NEUTRAL and u.pos.distance_to(u.home) > 4.0:
-		_move_to(u, u.home, dt, d, false)
+	elif u.pos.distance_to(u.home) > (4.0 if u.team == Defs.NEUTRAL else LEASH_BACK):
+		_move_to(u, u.home, dt, d, false)  # finito l'inseguimento si torna al proprio posto
 		return
 	_settle(u, dt)
 
@@ -1826,6 +1871,11 @@ func _move_to(u: U, dest: Vector3, dt: float, d: Dictionary, can_chop: bool) -> 
 				u.stuck = maxf(u.stuck - dt, 0.0)
 			else:
 				u.stuck += dt * 0.35
+				# zig-zag sul posto da una decina di secondi (si sposta, ma avanti e indietro): è bloccata anche lei
+				if u.stuck > 4.0:
+					u.has_order = false
+					u.home = u.pos
+					u.stuck = 0.0
 			return
 	u.stuck += dt
 	u.yaw = atan2(want.x, want.z)
@@ -1841,6 +1891,7 @@ func _move_to(u: U, dest: Vector3, dt: float, d: Dictionary, can_chop: bool) -> 
 		_chop(u, want, d)
 	elif u.stuck > 3.0:
 		u.has_order = false
+		u.home = u.pos  # il suo posto adesso è qui: il guinzaglio parte da dove si è fermato
 
 
 ## Arrivata nel cortile del castello obiettivo, vicino al punto di conquista: basta così.
@@ -2064,8 +2115,10 @@ func _chop(u: U, dir: Vector3, d: Dictionary) -> void:
 	if not ids.is_empty():
 		_remove_voxels(ids)
 		game.fx_all("hit", Vector3(fx, u.pos.y + 1.0, fz), 1.0)
+		u.stuck = minf(u.stuck, 1.0)  # sta lavorando, non è incastrata: un colpo a vuoto non le fa mollare l'ordine
 	elif u.stuck > 4.0:
 		u.has_order = false
+		u.home = u.pos  # il suo posto adesso è qui: il guinzaglio parte da dove si è fermato
 
 
 func _remove_voxels(ids: PackedInt32Array) -> void:
@@ -2691,19 +2744,6 @@ func _crowd_spot(ce: Vector3, team: int, radius: float, near: float, min_ring: f
 	return best
 
 
-func _closest_hostile(p: Vector3, team: int, radius: float) -> U:
-	var best: U = null
-	var bd := radius * radius
-	for u in ulist:
-		if u.team == team or u.hp <= 0.0:
-			continue
-		var d := u.pos.distance_squared_to(p)
-		if d < bd:
-			bd = d
-			best = u
-	return best
-
-
 ## Chi conquista un castello si prende anche le botteghe del vecchio padrone che gli stanno attorno
 ## (quelle per cui è il castello più vicino), con il loro potere. Anche i cantieri.
 func _take_shops(c: Dictionary, was: int, team: int) -> void:
@@ -2752,7 +2792,11 @@ func _capture(c: Dictionary, team: int, bought := false) -> void:
 			edits.append((i << Defs.EDIT_SHIFT) | (Defs.TEAM0 + team))
 	if not edits.is_empty():
 		game.push_edits(edits, false)
-	# nei castelli la truppa neutrale che resta si arrende
+	# nei castelli la truppa neutrale che resta si arrende: posa le armi e torna a casa sua
+	if was == Defs.NEUTRAL:
+		for u: U in ulist:
+			if u.team == Defs.NEUTRAL and u.hp > 0.0 and absf(u.pos.x - (c.center as Vector3).x) < R + 2.0 and absf(u.pos.z - (c.center as Vector3).z) < R + 2.0:
+				u.hp = 0.0
 	game.msg_all("%s conquista %s!" % [_hname(team), c.name], Defs.HOUSES[team].color)
 	game.fx_all("capture", c.center, float(was))
 	# balli di vittoria: chi c'era festeggia, e qualcuno lo dice forte
@@ -2930,7 +2974,11 @@ static func ai_pick_unit(r: float, r2: float, mix: Vector2) -> int:
 
 ## La prossima recluta della casata t (le prove la sostituiscono per simulare un giocatore).
 func _ai_pick(t: int) -> int:
-	return ai_pick_unit(rng.randf(), rng.randf(), _ai_enemy_mix(t))
+	var type := ai_pick_unit(rng.randf(), rng.randf(), _ai_enemy_mix(t))
+	# nella storia l'IA usa solo ciò che il Conte ha già conosciuto: niente bombarde prima della loro missione
+	if not locks.is_empty() and not type in (locks.units as Array):
+		type = Defs.BALESTRIERE if Defs.BALESTRIERE in (locks.units as Array) and rng.randf() < 0.3 else Defs.FANTE
+	return type
 
 
 ## Quote di cavalieri (x) e di fanti (y) tra i soldati nemici a portata dei castelli della casata.
@@ -2967,9 +3015,11 @@ func _ai_tick(t: int, _dt: float) -> void:
 			own.append(c)
 	if own.is_empty():
 		return
-	_ai_build(t, own)
+	var defend_only: bool = bool(h.get("defend_only", false))
+	if not defend_only:
+		_ai_build(t, own)
 	# un castello degli Este in vendita: chi ha i fiorini ogni tanto lo compra
-	if float(h.gold) > Defs.LORD_PRICE + 250.0 and rng.randf() < 0.02:
+	if not defend_only and float(h.gold) > Defs.LORD_PRICE + 250.0 and rng.randf() < 0.02:
 		for c: Dictionary in castles:
 			if _lord_trait(c) == "compra":
 				cmd_buy(t, c.id)
@@ -3011,6 +3061,8 @@ func _ai_tick(t: int, _dt: float) -> void:
 			_ai_power(t, attacked.center, true)
 			return
 	# attacco
+	if defend_only:
+		return
 	if ai_stage.has(t):
 		_ai_stage_tick(t, ai_stage[t])
 		return
@@ -3019,7 +3071,8 @@ func _ai_tick(t: int, _dt: float) -> void:
 		return
 	h.army_t = rng.randf_range(16.0, 34.0) / (ai_aggression * (1.0 + time / AI_RAMP_SECONDS))
 	var ids := _ai_army(t)
-	if ids.size() < AI_MIN_ARMY:
+	# con un limite di truppe basso (storia) 22 soldati liberi non ci sarebbero mai: si esce con quelli che ci sono
+	if ids.size() < mini(AI_MIN_ARMY, maxi(AI_STAGE_MIN, int(unit_cap(t) * 0.6) - AI_GUARD)):
 		return
 	var center := Vector3.ZERO
 	for id in ids:
@@ -3094,10 +3147,13 @@ func _ai_target(t: int, from: Vector3) -> Dictionary:
 		owned[c.owner] = int(owned.get(c.owner, 0)) + 1
 	var best: Dictionary = {}
 	var bd := 1e9
+	var only_vs: int = int(houses[t].get("only_vs", -1))
 	for c: Dictionary in castles:
 		if c.owner == t:
 			continue
-		if time < truce_until + AI_HOUSE_GRACE and c.owner != Defs.NEUTRAL:
+		if only_vs >= 0 and int(c.owner) != only_vs:
+			continue
+		if only_vs < 0 and time < truce_until + AI_HOUSE_GRACE and c.owner != Defs.NEUTRAL:
 			continue  # subito dopo la tregua solo i castelli liberi: chi gioca ha tempo di organizzarsi
 		var d: float = (c.center as Vector3).distance_to(from)
 		if c.owner == Defs.NEUTRAL:
@@ -3139,12 +3195,15 @@ func _isolation_factor(c: Dictionary) -> float:
 
 func _ai_power(t: int, p: Vector3, defending: bool) -> void:
 	var h: Dictionary = houses[t]
-	if not equal_houses and float(h.get("sp_t", 0.0)) <= time and rng.randf() < 0.5:
+	var story := not locks.is_empty()
+	if not equal_houses and (not story or bool(locks.get("special", false))) and float(h.get("sp_t", 0.0)) <= time and rng.randf() < 0.5:
 		cmd_special(t, p)
 	if rng.randf() > 0.1:
 		return
 	var options: Array = [Defs.P_SCUDO, Defs.P_MUCCHE] if defending else [Defs.P_PARMIGIANO, Defs.P_MUCCHE, Defs.P_VINO, Defs.P_TERREMOTO]
 	var k: int = options[rng.randi() % options.size()]
+	if story and not k in (locks.powers as Array):
+		return
 	if h.faith >= Defs.POWERS[k].cost and h.cd[k] <= 0.0:
 		var tp := p
 		tp.y = world.top_y(int(p.x), int(p.z))
@@ -3152,6 +3211,37 @@ func _ai_power(t: int, p: Vector3, defending: bool) -> void:
 
 
 # ---------------------------------------------------------------- rete: stato e snapshot
+## Posizioni dei campi di ogni casata in state_array()[1]: chi legge usa questi nomi, così un campo
+## aggiunto in fondo non sposta in silenzio quelli che c'erano.
+## Lo stesso per i castelli, in state_array()[0].
+const CS_OWNER := 0
+const CS_CAPTURE := 1
+const CS_CAPTURE_BY := 2
+const CS_INTEG := 3
+const CS_REPAIR := 4
+const CS_SHOT_CD := 5
+const CS_OIL_CD := 6
+const CS_ATTACKED := 7
+const CS_QUEUE := 8
+const CS_QPROG := 9
+const CS_FLAG := 10
+const CS_REPAIR_PROG := 11
+const CS_MISSING := 12
+const HS_GOLD := 0
+const HS_FAITH := 1
+const HS_CD := 2
+const HS_AI := 3
+const HS_NAME := 4
+const HS_ALIVE := 5
+const HS_REPAIR := 6
+const HS_SHOPS := 7
+const HS_FAITH_RATE := 8
+const HS_TAUNT := 9
+const HS_EXCOM := 10
+const HS_SPECIAL := 11
+const HS_DISCOUNT := 12
+
+
 func state_array() -> Array:
 	var cs: Array = []
 	for c: Dictionary in castles:
@@ -3315,10 +3405,10 @@ func _tick_buildings(dt: float) -> void:
 				alive += 1
 		var was: bool = b.work
 		b.work = idx.size() > 0 and float(alive) / idx.size() > 0.5
-		var name: String = Defs.BUILDINGS[b.type].name
+		var bname: String = Defs.BUILDINGS[b.type].name
 		var where := _city_near(Vector3(b.x, b.base, b.z))
 		if was and not b.work:
-			game.msg_house(int(b.owner), "%s vicino a %s è crollata: il suo vantaggio è perso" % [name, where], UiStyle.DANGER_TEXT)
+			game.msg_house(int(b.owner), "%s vicino a %s è crollata: il suo vantaggio è perso" % [bname, where], UiStyle.DANGER_TEXT)
 		# ridotto a macerie: sparisce, il posto torna libero
 		if alive * 5 < idx.size():
 			buildings.erase(b)
@@ -3418,7 +3508,7 @@ func _hit_building(b: Dictionary, u: U, n: int) -> void:
 		if world.vox[i] == 0:
 			continue
 		var p := Vector3(world.pos_of(i))
-		best.append([p.distance_squared_to(u.pos) - p.y * 0.0, i])
+		best.append([p.distance_squared_to(u.pos), i])
 	best.sort_custom(func(a: Array, c: Array) -> bool: return a[0] < c[0])
 	for k in mini(n, best.size()):
 		picks.append(best[k][1])
@@ -3584,7 +3674,7 @@ func _ai_build(t: int, own: Array) -> void:
 
 # ---------------------------------------------------------------- salvataggio
 const CASTLE_SAVE := ["owner", "capture", "capture_by", "queue", "tower_cd", "shot_cd", "oil_cd", "repair", "repair_i",
-	"integrity", "missing", "repair_left", "repair_total", "repair_acc", "repair_found", "militia_t", "under_attack", "king_hp", "king_calm", "king_safe", "king_by", "king_quip_t", "auto_oil_cd", "quiet_t", "flag", "flag_on"]
+	"integrity", "missing", "repair_left", "repair_total", "repair_acc", "repair_found", "militia_t", "under_attack", "king_hp", "king_calm", "king_safe", "king_by", "king_quip_t", "auto_oil_cd", "quiet_t", "flag", "flag_on", "tribute_t"]
 const UNIT_SAVE := ["id", "type", "team", "pos", "target", "home", "has_order", "goal", "hp", "cd", "yaw", "drunk", "fear",
 	"garrison", "sleep", "btgt", "vox_t", "vox_pos", "water", "feast", "feast_pos", "flee", "flee_pos"]
 
@@ -3594,7 +3684,8 @@ func save_state() -> Dictionary:
 	for c: Dictionary in castles:
 		var e := {}
 		for k: String in CASTLE_SAVE:
-			e[k] = c.get(k)
+			if c.has(k):  # una chiave mai impostata non deve tornare come null al caricamento
+				e[k] = c[k]
 		cs.append(e)
 	var us: Array = []
 	for u in ulist:
@@ -3607,6 +3698,7 @@ func save_state() -> Dictionary:
 	return {"time": time, "winner": winner, "truce_until": truce_until, "event_t": event_t, "procession_until": procession_until, "palio_pos": palio_pos, "palio_until": palio_until, "next_uid": next_uid, "next_bid": next_bid,
 		"mode": mode, "drappo": drappo, "drappo_move_t": drappo_move_t, "drappo_pts": drappo_pts.duplicate(), "drappo_last": Array(_drappo_last),
 		"ai_aggression": ai_aggression, "ai_income": ai_income, "ai_cap_mult": ai_cap_mult, "equal_houses": equal_houses,
+		"taunt_cd": taunt_cd.duplicate(),
 		"houses": houses.duplicate(true), "castles": cs, "units": us, "buildings": buildings.duplicate(true)}
 
 
@@ -3633,6 +3725,8 @@ func load_state(d: Dictionary) -> void:
 	for k: Variant in d.get("drappo_last", []):
 		_drappo_last.append(int(k))
 	houses = (d.houses as Array).duplicate(true)
+	if d.has("taunt_cd"):
+		taunt_cd = (d.taunt_cd as Array).duplicate()
 	for i in castles.size():
 		var e: Dictionary = d.castles[i]
 		for k: String in e:
@@ -3825,6 +3919,7 @@ func _run_event(e: int) -> bool:
 				if u.team == lead and u.type == ty:
 					u.sleep = 20.0
 					u.has_order = false
+					u.home = u.pos  # il suo posto adesso è qui: il guinzaglio parte da dove si è fermato
 					u.goal = -1
 					u.tgt = null
 					where = u.pos

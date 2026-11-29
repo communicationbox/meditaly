@@ -9,8 +9,12 @@ cd "$(dirname "$0")/.." || exit 1
 HP=$!
 trap 'kill $HP 2>/dev/null' EXIT
 sleep 6
-"$G" --headless --path . -- --connect 127.0.0.1 --port $PORT --name Amico --house 4 --test-lobby-client > "$L/client.log" 2>&1
-RC=$?
+"$G" --headless --path . -- --connect 127.0.0.1 --port $PORT --name Amico --house 4 --test-lobby-client > "$L/client.log" 2>&1 &
+CP=$!
+# cane da guardia: se qualcuno resta appeso oltre 3 minuti si chiude tutto e il test fallisce
+( sleep 180; echo "TEMPO SCADUTO"; kill $CP $HP 2>/dev/null ) & WD=$!
+trap 'kill $HP $WD 2>/dev/null' EXIT
+wait $CP; RC=$?
 wait $HP; RH=$?
 grep "\[lobby\]" "$L/host.log"
 grep "\[test\]" "$L/client.log"

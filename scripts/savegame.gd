@@ -41,11 +41,26 @@ static func save(game: Game) -> bool:
 		"edits_size": game.edit_log.size() * 8,
 		"sim": game.sim.save_state(),
 	}
-	var f := FileAccess.open(NET_PATH if game.net_multiplayer else PATH, FileAccess.WRITE)
+	var path := NET_PATH if game.net_multiplayer else PATH
+	var f := FileAccess.open(path + ".tmp", FileAccess.WRITE)
 	if f == null:
 		return false
 	f.store_var(d)
-	return true
+	f.close()
+	if f.get_error() != OK:
+		return false
+	return commit(path)
+
+
+## Scrittura sicura: il file nuovo è già intero in path.tmp; quello vecchio diventa path.bak e il nuovo
+## prende il suo posto. Un crash o il disco pieno a metà non lasciano mai senza salvataggio.
+static func commit(path: String) -> bool:
+	var abs_path := ProjectSettings.globalize_path(path)
+	if FileAccess.file_exists(path):
+		DirAccess.remove_absolute(abs_path + ".bak")
+		if DirAccess.rename_absolute(abs_path, abs_path + ".bak") != OK:
+			return false
+	return DirAccess.rename_absolute(abs_path + ".tmp", abs_path) == OK
 
 
 static func load_data(net := false) -> Dictionary:
@@ -53,12 +68,23 @@ static func load_data(net := false) -> Dictionary:
 
 
 static func _read(net := false) -> Dictionary:
-	if not exists(net):
+	var path := NET_PATH if net else PATH
+	var d := _read_file(path)
+	if d.is_empty():
+		d = _read_file(path + ".bak")  # il salvataggio si è rovinato: c'è ancora quello prima
+	return d
+
+
+static func _read_file(path: String) -> Dictionary:
+	if not FileAccess.file_exists(path):
 		return {}
-	var f := FileAccess.open(NET_PATH if net else PATH, FileAccess.READ)
+	var f := FileAccess.open(path, FileAccess.READ)
 	if f == null:
 		return {}
 	var d: Variant = f.get_var()
 	if typeof(d) != TYPE_DICTIONARY or int((d as Dictionary).get("version", 0)) != VERSION:
 		return {}
-	return d
+	var dd := d as Dictionary
+	if not (dd.has("sim") and dd.has("edits") and dd.has("house")):
+		return {}
+	return dd

@@ -34,4 +34,5 @@ func _run() -> void:
 	await create_timer(0.4).timeout
 	await shot(out, "m_amici")
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(SaveGame.PATH))
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(SaveGame.PATH + ".bak"))
 	quit(0)

@@ -28,6 +28,19 @@ var _busy: Dictionary = {}
 var _results: Array = []
 var _mutex := Mutex.new()
 var _pending_tasks: Array[int] = []
+## Collisioni dei crolli. Ogni lavoro di meshing lanciato ha un numero crescente (_launch_n);
+## _mark_n[k] è il valore di _launch_n quando il chunk k è cambiato l'ultima volta, _coll_n[k]
+## il numero del lavoro che ha prodotto la collisione installata. La collisione di k riflette i
+## voxel di quel momento se _coll_n[k] > _mark_n[k]: il lavoro è partito dopo la modifica.
+var _launch_n := 0
+var _mark_n: Dictionary = {}
+var _coll_n: Dictionary = {}
+## Chunk con collisione -> ultimo istante (s) in cui un frammento ne aveva bisogno. Dopo
+## COLLIDE_KEEP secondi senza frammenti la collisione si butta: ogni modifica di un chunk in
+## _collide ricostruisce la sua forma sul thread principale (Jolt la prepara quando la si assegna).
+var _collide_t: Dictionary = {}
+const COLLIDE_KEEP := 10.0
+var _collide_gc := 0.0
 
 ## Lontano si vede una copia semplificata del mondo: un gruppo di LOD_G x LOD_G chunk diventa
 ## una sola mesh a celle di LOD_S x LOD_S colonne (solo cime e fianchi). Oltre LOD_DIST dal
@@ -36,6 +49,8 @@ var _pending_tasks: Array[int] = []
 const LOD_G := 4
 const LOD_S := 2
 const LOD_DIST := 320.0
+## In grafica Leggera la copia semplificata subentra prima.
+const LOD_DIST_LIGHT := 200.0
 const GX := int(ceil(float(CX) / LOD_G))
 const GZ := int(ceil(float(CZ) / LOD_G))
 var _lod: Array = []
@@ -50,6 +65,13 @@ static var _f_n: Array[Vector3] = []
 static var _f_c: Array = []
 static var _f_ao: Array = []
 static var _f_off: PackedInt32Array = PackedInt32Array()
+## Le stesse tabelle appiattite in array impacchettati, per i worker del meshing: leggerne un
+## elemento non tocca contatori di riferimenti (un Array dentro un Array sì, a ogni lettura),
+## così i thread non se le contendono e non serve copiarle per ogni chunk.
+## _f_cp[d * 4 + k] = angolo k della faccia d; _f_aop[d * 12 + k * 3 + j] = vicino j dell'angolo k.
+static var _f_cp := PackedVector3Array()
+static var _f_np := PackedVector3Array()
+static var _f_aop := PackedInt32Array()
 
 
 func _init() -> void:
@@ -85,6 +107,15 @@ func _ready() -> void:
 		lm.visibility_range_begin = LOD_DIST
 		add_child(lm)
 		_lod[g] = lm
+	add_to_group("gfx")
+	apply_gfx()
+
+
+## Qualità grafica (vedi Settings.apply_gfx): in Leggera la copia semplificata parte più vicino.
+func apply_gfx() -> void:
+	var d := LOD_DIST_LIGHT if Settings.gfx == Settings.GFX_LIGHT else LOD_DIST
+	for lm: MeshInstance3D in _lod:
+		lm.visibility_range_begin = d
 
 
 static func _setup_tables() -> void:
@@ -119,17 +150,14 @@ static func _setup_tables() -> void:
 			ao.append(c.x + c.z * WX + c.y * LAYER_DY)
 		_f_ao.append(ao)
 		_f_off.append(n.x + n.z * WX + n.y * LAYER_DY)
+		_f_cp.append_array(PackedVector3Array(corners))
+		_f_np.append(Vector3(n))
+		_f_aop.append_array(ao)
 
 
 # ---------------------------------------------------------------- accesso
-func in_bounds(x: int, y: int, z: int) -> bool:
-	return x >= 0 and z >= 0 and y >= 0 and x < WX and z < WZ and y < WY
-
 func index(x: int, y: int, z: int) -> int:
 	return x + z * WX + y * LAYER_DY
-
-func index_v(p: Vector3i) -> int:
-	return p.x + p.z * WX + p.y * LAYER_DY
 
 func pos_of(i: int) -> Vector3i:
 	var y := i / LAYER_DY
@@ -151,12 +179,6 @@ func put(x: int, y: int, z: int, m: int) -> void:
 
 ## Colonne scritte con put() dopo il riempimento del terreno: solo queste vanno ricalcolate.
 var gen_touched := PackedByteArray()
-
-func recompute_all() -> void:
-	var gid := WorkerThreadPool.add_group_task(func(z: int):
-		for x in WX:
-			_recompute_col(x, z), WZ)
-	WorkerThreadPool.wait_for_group_task_completion(gid)
 
 ## Fine generazione: col_top e col_sol del terreno li ha già scritti WorldGen, qui si
 ## ricalcolano solo le colonne toccate da put() (castelli, crateri, monumenti, alberi).
@@ -212,13 +234,13 @@ func apply_edits(edits: PackedInt64Array) -> void:
 func _mark(x: int, z: int) -> void:
 	var cx := x / CH
 	var cz := z / CH
-	_dirty[cx + cz * CX] = true
+	_dirty_k(cx + cz * CX)
 	var lx := x % CH
 	var lz := z % CH
-	if lx == 0 and cx > 0: _dirty[cx - 1 + cz * CX] = true
-	if lx == CH - 1 and cx < CX - 1: _dirty[cx + 1 + cz * CX] = true
-	if lz == 0 and cz > 0: _dirty[cx + (cz - 1) * CX] = true
-	if lz == CH - 1 and cz < CZ - 1: _dirty[cx + (cz + 1) * CX] = true
+	if lx == 0 and cx > 0: _dirty_k(cx - 1 + cz * CX)
+	if lx == CH - 1 and cx < CX - 1: _dirty_k(cx + 1 + cz * CX)
+	if lz == 0 and cz > 0: _dirty_k(cx + (cz - 1) * CX)
+	if lz == CH - 1 and cz < CZ - 1: _dirty_k(cx + (cz + 1) * CX)
 	if not headless:
 		_lod_dirty[_lod_group(x / LOD_S * LOD_S, z / LOD_S * LOD_S)] = true
 		# una cella sul bordo cambia anche il fianco del gruppo vicino
@@ -226,6 +248,10 @@ func _mark(x: int, z: int) -> void:
 		_lod_dirty[_lod_group(maxi(x - LOD_S, 0), z)] = true
 		_lod_dirty[_lod_group(x, mini(z + LOD_S, WZ - 1))] = true
 		_lod_dirty[_lod_group(x, maxi(z - LOD_S, 0))] = true
+
+func _dirty_k(k: int) -> void:
+	_dirty[k] = true
+	_mark_n[k] = _launch_n
 
 func _lod_group(x: int, z: int) -> int:
 	return x / (CH * LOD_G) + z / (CH * LOD_G) * GX
@@ -267,9 +293,6 @@ func walk_y(fx: float, fy: float, fz: float, pass_gate := false) -> float:
 		if walk_table[h3] == 1 and not (pass_gate and h3 == Defs.GATE):
 			return -1000.0
 	return float(foot)
-
-func is_struct(x: int, y: int, z: int) -> bool:
-	return get_v(x, y, z) >= Defs.STRUCT_MIN
 
 ## Raggio che attraversa i voxel (Amanatides & Woo). Colpisce anche il piano del mare.
 func raycast(from: Vector3, dir: Vector3, max_d: float = 2000.0) -> Dictionary:
@@ -381,6 +404,8 @@ func build_all_blocking() -> void:
 		_install(int(keys[n]), res[n])
 		if all_built:
 			_dirty.erase(keys[n])
+			if _collide.has(int(keys[n])):
+				_dirty_k(int(keys[n]))  # qui niente facce: la collisione la rifà il prossimo giro
 
 
 ## Costruisce tutto il mondo senza fermare il gioco: i worker preparano le mesh e qui si
@@ -390,6 +415,9 @@ func prebuild_step(budget_ms := 10) -> bool:
 		return true
 	var count := CX * CZ
 	if _pre_gid < 0 and _pre_i == 0:
+		# è il caricamento (rotella del menu): si mettono in scena una volta gli effetti, così
+		# a metà partita la prima meteora o la prima cupola non fanno scattare il gioco
+		Fx.prewarm_shaders(self)
 		_dirty.clear()  # d'ora in poi ci pensa questa funzione a tutti i pezzi
 		_pre_res = []
 		_pre_res.resize(count)
@@ -438,11 +466,13 @@ func _mesh_lod(g: int) -> Dictionary:
 	var norms := PackedVector3Array()
 	var cols := PackedColorArray()
 	var inds := PackedInt32Array()
+	# riferimenti, non copie: gli array impacchettati si leggono senza contatori e qui
+	# nessuno li scrive (le modifiche arrivano sul thread principale e rimettono il gruppo in coda)
 	var ctop := col_top
 	var vx := vox
-	var pal := Defs.PALETTE.duplicate()
-	var f_c := _f_c.duplicate(true)
-	var f_n := _f_n.duplicate()
+	var pal := Defs.PALETTE.duplicate()  # Array di Color: copia propria, come prima
+	var f_c := _f_cp
+	var f_n := _f_np
 	var x0 := (g % GX) * LOD_G * CH
 	var z0 := (g / GX) * LOD_G * CH
 	var x1 := mini(x0 + LOD_G * CH, WX)
@@ -486,11 +516,10 @@ func _mesh_lod(g: int) -> Dictionary:
 					continue
 				var o := Vector3(x, low, z)
 				var size := Vector3(w, h - low, dpt)
-				var cs: Array = f_c[d]
 				var nrm: Vector3 = f_n[d]
 				var c := top_c if d == 2 else side_c
 				for k in 4:
-					verts.append(o + (cs[k] as Vector3) * size)
+					verts.append(o + f_c[d * 4 + k] * size)
 					norms.append(nrm)
 					cols.append(c)
 				inds.append(vc); inds.append(vc + 1); inds.append(vc + 2)
@@ -538,16 +567,19 @@ func _mesh_chunk(cx: int, cz: int, want_faces := false) -> Dictionary:
 	var z0 := cz * CH
 	var x1 := mini(x0 + CH, WX)
 	var z1 := mini(z0 + CH, WZ)
-	# copie locali: le tabelle condivise lette da tutti i worker a ogni faccia si contendono
-	# il contatore dei riferimenti; una copia per chunk costa poco e rende i worker indipendenti
+	# riferimenti agli array del mondo, non copie (sono impacchettati: leggerli non tocca
+	# contatori). Le tabelle delle facce sono le versioni appiattite (_f_cp, _f_aop...): niente
+	# Array annidati, quindi niente da copiare per chunk. Le modifiche ai voxel arrivano sul
+	# thread principale mentre i worker leggono: il chunk cambiato è già di nuovo in _dirty e
+	# il risultato vecchio viene sostituito dal prossimo giro.
 	var vx := vox
 	var ctop := col_top
 	var csol := col_sol
 	var wt := walk_table
-	var f_off := _f_off.duplicate()
-	var f_ao := _f_ao.duplicate(true)
-	var f_c := _f_c.duplicate(true)
-	var f_n := _f_n.duplicate()
+	var f_off := _f_off
+	var f_ao := _f_aop
+	var f_c := _f_cp
+	var f_n := _f_np
 	var aof := PackedFloat64Array(AO_F)
 	var sz := vx.size()
 	var pal := Defs.PALETTE.duplicate()
@@ -581,9 +613,8 @@ func _mesh_chunk(cx: int, cz: int, want_faces := false) -> Dictionary:
 					if y < deep:
 						if d == 2 and want_faces and wt[m] == 1 and (i + LAYER_DY >= sz or vx[i + LAYER_DY] == 0):
 							var o0 := Vector3(x, y, z)
-							var cs0: Array = f_c[2]
-							faces.append(o0 + (cs0[0] as Vector3)); faces.append(o0 + (cs0[1] as Vector3)); faces.append(o0 + (cs0[2] as Vector3))
-							faces.append(o0 + (cs0[0] as Vector3)); faces.append(o0 + (cs0[2] as Vector3)); faces.append(o0 + (cs0[3] as Vector3))
+							faces.append(o0 + f_c[8]); faces.append(o0 + f_c[9]); faces.append(o0 + f_c[10])
+							faces.append(o0 + f_c[8]); faces.append(o0 + f_c[10]); faces.append(o0 + f_c[11])
 						continue
 					var ni: int = i + f_off[d]
 					if ni >= 0 and ni < sz and vx[ni] != 0:
@@ -602,20 +633,20 @@ func _mesh_chunk(cx: int, cz: int, want_faces := false) -> Dictionary:
 						r = c0.r * vary
 						g = c0.g * vary
 						b = c0.b * vary
-					var ao: PackedInt32Array = f_ao[d]
-					var cs: Array = f_c[d]
+					var ab := d * 12
+					var cb := d * 4
 					var nrm: Vector3 = f_n[d]
 					for k in 4:
-						var a1: int = i + ao[k * 3]
-						var a2: int = i + ao[k * 3 + 1]
-						var a3: int = i + ao[k * 3 + 2]
+						var a1: int = i + f_ao[ab + k * 3]
+						var a2: int = i + f_ao[ab + k * 3 + 1]
+						var a3: int = i + f_ao[ab + k * 3 + 2]
 						var s1 := 1 if a1 >= 0 and a1 < sz and vx[a1] != 0 else 0
 						var s2 := 1 if a2 >= 0 and a2 < sz and vx[a2] != 0 else 0
 						var s3 := 1 if a3 >= 0 and a3 < sz and vx[a3] != 0 else 0
 						var lvl := 0 if (s1 == 1 and s2 == 1) else 3 - (s1 + s2 + s3)
 						a[k] = lvl
 						var f: float = aof[lvl]
-						var cv: Vector3 = cs[k]
+						var cv: Vector3 = f_c[cb + k]
 						verts.append(Vector3(x + cv.x, y + cv.y, z + cv.z))
 						norms.append(nrm)
 						cols.append(Color(r * f, g * f, b * f))
@@ -627,21 +658,23 @@ func _mesh_chunk(cx: int, cz: int, want_faces := false) -> Dictionary:
 						inds.append(vc + 1); inds.append(vc + 3); inds.append(vc)
 					if want_faces and wt[m] == 1:
 						var o := Vector3(x, y, z)
-						var c0v: Vector3 = o + (cs[0] as Vector3)
-						var c1v: Vector3 = o + (cs[1] as Vector3)
-						var c2v: Vector3 = o + (cs[2] as Vector3)
-						var c3v: Vector3 = o + (cs[3] as Vector3)
+						var c0v: Vector3 = o + f_c[cb]
+						var c1v: Vector3 = o + f_c[cb + 1]
+						var c2v: Vector3 = o + f_c[cb + 2]
+						var c3v: Vector3 = o + f_c[cb + 3]
 						faces.append(c0v); faces.append(c1v); faces.append(c2v)
 						faces.append(c0v); faces.append(c2v); faces.append(c3v)
 					vc += 4
 	return {"v": verts, "n": norms, "c": cols, "i": inds, "f": faces}
 
-func _install(k: int, data: Dictionary) -> void:
+## serial: numero del lavoro di meshing (-1 per la costruzione iniziale, che non fa collisioni);
+## with_faces: il lavoro ha preparato anche le facce per la collisione.
+func _install(k: int, data: Dictionary, serial := -1, with_faces := false) -> void:
 	var verts: PackedVector3Array = data.v
-	if _collide.has(k) and not (data.f as PackedVector3Array).is_empty():
+	if with_faces and _collide.has(k):
+		# anche vuota: un chunk rimasto senza facce camminabili non deve tenere quelle vecchie
 		_set_collision(k, data)
-	elif _collide.has(k) and not _bodies.has(k):
-		_set_collision(k, data)
+		_coll_n[k] = serial
 	if headless:
 		return
 	var mi: MeshInstance3D = _inst[k]
@@ -686,8 +719,10 @@ func _set_collision(k: int, data: Dictionary) -> void:
 		_shapes[k] = shape
 	(_shapes[k] as ConcavePolygonShape3D).set_faces(faces)
 
-## Crea le collisioni fisiche dei chunk attorno a un punto (servono solo ai crolli).
+## Crea le collisioni fisiche dei chunk attorno a un punto (servono solo ai crolli). Chiamata
+## di nuovo (keep_collision) le tiene in vita finché il frammento c'è.
 func activate_collision(center: Vector3, radius: float) -> void:
+	var now := Time.get_ticks_msec() / 1000.0
 	var cx0 := clampi(int(center.x - radius) / CH, 0, CX - 1)
 	var cx1 := clampi(int(center.x + radius) / CH, 0, CX - 1)
 	var cz0 := clampi(int(center.z - radius) / CH, 0, CZ - 1)
@@ -695,23 +730,57 @@ func activate_collision(center: Vector3, radius: float) -> void:
 	for cz in range(cz0, cz1 + 1):
 		for cx in range(cx0, cx1 + 1):
 			var k := cx + cz * CX
+			_collide_t[k] = now
 			if not _collide.has(k):
 				_collide[k] = true
-				_dirty[k] = true
+				_dirty_k(k)
 
-## Vero quando le collisioni dell'area sono state costruite dai worker.
-func collision_ready(center: Vector3, radius: float) -> bool:
+## Un frammento ancora in giro: le collisioni attorno restano.
+func keep_collision(center: Vector3, radius: float) -> void:
+	activate_collision(center, radius)
+
+## Il "biglietto" di un frammento: i lavori di meshing lanciati da qui in poi vedono già i voxel
+## che si sono appena staccati (le modifiche arrivano prima del frammento, server e client).
+func collision_ticket() -> int:
+	return _launch_n
+
+## Vero quando le collisioni dell'area riflettono il mondo al momento del biglietto: per ogni
+## chunk la forma installata viene da un lavoro partito dopo l'ultima modifica precedente al
+## biglietto. Un chunk che cambia ancora dopo non fa aspettare: basta che un lavoro successivo
+## al biglietto sia finito. Senza biglietto (-1) basta che i corpi esistano (vecchio controllo).
+func collision_ready(center: Vector3, radius: float, ticket := -1) -> bool:
 	var cx0 := clampi(int(center.x - radius) / CH, 0, CX - 1)
 	var cx1 := clampi(int(center.x + radius) / CH, 0, CX - 1)
 	var cz0 := clampi(int(center.z - radius) / CH, 0, CZ - 1)
 	var cz1 := clampi(int(center.z + radius) / CH, 0, CZ - 1)
 	for cz in range(cz0, cz1 + 1):
 		for cx in range(cx0, cx1 + 1):
-			if not _bodies.has(cx + cz * CX):
+			var k := cx + cz * CX
+			if not _bodies.has(k):
+				return false
+			if ticket >= 0 and int(_coll_n.get(k, -1)) <= mini(int(_mark_n.get(k, -1)), ticket):
 				return false
 	return true
 
-func _process(_dt: float) -> void:
+## Butta le collisioni dei chunk che nessun frammento usa da COLLIDE_KEEP secondi.
+func _prune_collision(now: float) -> void:
+	for k: int in _collide.keys():
+		if now - float(_collide_t.get(k, 0.0)) < COLLIDE_KEEP:
+			continue
+		_collide.erase(k)
+		_collide_t.erase(k)
+		_coll_n.erase(k)
+		_shapes.erase(k)
+		var body: StaticBody3D = _bodies.get(k)
+		_bodies.erase(k)
+		if body:
+			body.queue_free()
+
+func _process(dt: float) -> void:
+	_collide_gc += dt
+	if _collide_gc >= 1.0 and not _collide.is_empty():
+		_collide_gc = 0.0
+		_prune_collision(Time.get_ticks_msec() / 1000.0)
 	# installa i risultati pronti
 	_mutex.lock()
 	var ready_res := _results
@@ -724,7 +793,7 @@ func _process(_dt: float) -> void:
 			_install_lod(g, r[1])
 			continue
 		_busy.erase(r[0])
-		_install(r[0], r[1])
+		_install(r[0], r[1], r[2], r[3])
 	var i := _pending_tasks.size() - 1
 	while i >= 0:
 		if WorkerThreadPool.is_task_completed(_pending_tasks[i]):
@@ -741,7 +810,8 @@ func _process(_dt: float) -> void:
 		_dirty.erase(k)
 		_busy[k] = true
 		launched += 1
-		_pending_tasks.append(WorkerThreadPool.add_task(_mesh_task.bind(k, _collide.has(k))))
+		_launch_n += 1
+		_pending_tasks.append(WorkerThreadPool.add_task(_mesh_task.bind(k, _collide.has(k), _launch_n)))
 	# i gruppi semplificati cambiati: al più uno per fotogramma e ognuno al più una volta al secondo
 	if all_built and not _lod_dirty.is_empty():
 		var now := Time.get_ticks_msec() / 1000.0
@@ -772,10 +842,10 @@ func _lod_task(g: int) -> void:
 	_results.append([-1 - g, data])
 	_mutex.unlock()
 
-func _mesh_task(k: int, want_faces: bool) -> void:
+func _mesh_task(k: int, want_faces: bool, serial: int) -> void:
 	var data := _mesh_chunk(k % CX, k / CX, want_faces)
 	_mutex.lock()
-	_results.append([k, data])
+	_results.append([k, data, serial, want_faces])
 	_mutex.unlock()
 
 ## Mesh per un gruppo di voxel staccati (coordinate relative all'origine data).

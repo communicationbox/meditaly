@@ -9,6 +9,7 @@ const HC := Campaign.HOME_CASTLE
 
 
 func _init() -> void:
+	Settings.PATH = "user://prova_impostazioni.cfg"  # i progressi veri di chi gioca restano intatti
 	_run.call_deferred()
 
 

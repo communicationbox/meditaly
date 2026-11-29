@@ -32,9 +32,9 @@ class DiagSim:
 		if int(c.owner) != team and not at_peace(int(c.owner), team):
 			king_hits[c.name] = int(king_hits.get(c.name, 0)) + 1
 		super(c, dmg, team)
-	func _capture(c: Dictionary, team: int) -> void:
+	func _capture(c: Dictionary, team: int, bought := false) -> void:
 		captures.append("%d:%s>%d" % [int(time), c.name, team])
-		super(c, team)
+		super(c, team, bought)
 
 
 class HeadlessGame:

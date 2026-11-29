@@ -258,6 +258,7 @@ func _run() -> void:
 	var h1: Dictionary = sim.houses[1]
 	h1.faith = 150.0
 	h1.cd[Defs.P_PARMIGIANO] = 0.0
+	h1.power_t = -999.0  # niente attesa fra un potere e l altro: qui si prova la mira
 	h1.gold = 2000.0
 	var aim: Vector3 = g.castles[3].center
 	sim.cmd_power(1, Defs.P_PARMIGIANO, aim)
@@ -278,15 +279,20 @@ func _run() -> void:
 	check("vicino a un caseificio non se ne costruisce un altro sopra", sim.spot_problem(1, spot) != "")
 	sim.cmd_power(1, Defs.P_PARMIGIANO, aim)
 	check("col caseificio il Parmigiano parte", float(h1.cd[Defs.P_PARMIGIANO]) > 0.0)
+	h1.cd[Defs.P_PARMIGIANO] = 0.0
+	sim.cmd_power(1, Defs.P_PARMIGIANO, aim)
+	check("un potere alla volta: subito dopo un altro non parte", float(h1.cd[Defs.P_PARMIGIANO]) == 0.0)
 	sim.wheels.clear()
 	# lancio a mano: parte da dove si è premuto, verso il vettore, e la lunghezza è la potenza
 	h1.cd[Defs.P_PARMIGIANO] = 0.0
+	h1.power_t = -999.0  # niente attesa fra un potere e l altro: qui si prova la mira
 	h1.faith = 200.0
 	sim.cmd_power(1, Defs.P_PARMIGIANO, aim, Vector3(Sim.WHEEL_AIM_MAX, 0, 0))
 	check("il vettore decide la direzione", sim.wheels.size() == 1 and float((sim.wheels[0].vel as Vector3).x) > 0.0 and absf(float((sim.wheels[0].vel as Vector3).z)) < 0.01)
 	check("vettore lungo, forma veloce", sim.wheels.size() == 1 and is_equal_approx((sim.wheels[0].vel as Vector3).length(), Sim.WHEEL_SPEED_MAX))
 	sim.wheels.clear()
 	h1.cd[Defs.P_PARMIGIANO] = 0.0
+	h1.power_t = -999.0  # niente attesa fra un potere e l altro: qui si prova la mira
 	h1.faith = 200.0
 	sim.cmd_power(1, Defs.P_PARMIGIANO, aim, Vector3(0, 0, Sim.WHEEL_AIM_MIN))
 	check("vettore corto, forma lenta", sim.wheels.size() == 1 and is_equal_approx((sim.wheels[0].vel as Vector3).length(), Sim.WHEEL_SPEED_MIN))
@@ -330,6 +336,7 @@ func _run() -> void:
 	sim.load_state(d_sim)
 	check("ricaricata la partita: stesse unità e botteghe", sim.ulist.size() == n_units and sim.buildings.size() == n_bld)
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(SaveGame.PATH))
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(SaveGame.PATH + ".bak"))
 	SaveGame.PATH = "user://partita.sav"
 	# il menestrello stona: i nemici vicini combattono peggio
 	var vict := sim.spawn_unit(Defs.FANTE, 2, (mi.center as Vector3) + Vector3(40, 0, 40))
@@ -910,4 +917,4 @@ func _run() -> void:
 	sim._check_winner()
 	check("tutti i castelli = vittoria", sim.winner == 1)
 	print("FALLITI: ", fails)
-	quit(fails)
+	quit(mini(fails, 1))  # 256 errori darebbero 0: il codice di uscita è un byte

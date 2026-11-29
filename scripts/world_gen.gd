@@ -487,33 +487,7 @@ func _erase(x: int, y: int, z: int) -> void:
 		_bp.erase(w.index(x, y, z))
 
 
-func _inner_house(x: int, z: int, b: int) -> void:
-	_box(x - 4, b, z - 3, x + 4, b + 4, z + 3, Defs.PLASTER)
-	_box(x - 4, b + 5, z - 3, x + 4, b + 5, z + 3, Defs.ROOF)
-	_box(x - 4, b + 6, z - 1, x + 4, b + 7, z + 1, Defs.ROOF)
-
-
 # ---------------------------------------------------------------- borghi e monumenti
-func _build_village(c: Dictionary) -> void:
-	var cx: int = c.x
-	var cz: int = c.z
-	var dir: Vector2i = c.dir
-	var b: int = c.base + 1
-	for n in 22:
-		var ang := rng.randf() * TAU
-		var dist := rng.randf_range(R + 10.0, R + 18.0)
-		var x := cx + int(cos(ang) * dist)
-		var z := cz + int(sin(ang) * dist)
-		# lascia libera la strada davanti alla porta
-		var gate_vec := Vector2(dir).normalized()
-		if Vector2(x - cx, z - cz).normalized().dot(gate_vec) > 0.8:
-			continue
-		var hw := rng.randi_range(1, 2)
-		var hd := rng.randi_range(1, 2)
-		var hh := rng.randi_range(2, 4)
-		_house_at(x, z, b, hw, hd, hh)
-
-
 func _house_at(x: int, z: int, b: int, hw: int, hd: int, hh: int) -> void:
 	if h[x + z * WX] != b - 1:
 		return

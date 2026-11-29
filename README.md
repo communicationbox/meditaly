@@ -21,7 +21,7 @@ GODOT="/Applications/Godot 2.app/Contents/MacOS/Godot"
 
 Casate (`--house`): 0 Savoia (Torino), 1 Visconti (Milano), 2 Serenissima (Venezia), 3 Superba (Repubblica di Genova), 4 Fiorentini (Repubblica di Firenze), 5 Papato (Roma), 6 Angioini (Napoli), 7 Aragonesi (Palermo), 8 Ruffo (Cosenza).
 
-L'Italia è quella del 1350, l'anno della Gazzetta. Oltre alle casate ci sono le signorie minori che contano, che non giocano ma tengono i loro castelli finché qualcuno non li prende: gli Este a Ferrara, i Malatesta ad Ancona, il Giudicato d'Arborea a Oristano e la Corona d'Aragona a Cagliari. Bari resta un Comune libero. Ogni signoria ha il suo carattere: gli **Este** vendono Ferrara (1500 fiorini, pulsante «Compra» nel pannello del castello: si entra senza combattere, e l'IA ogni tanto ci prova), i **Malatesta** sono voltagabbana (Ancona si arrende senza combattere a chi arriva sotto le mura con almeno 100 soldati, e comunque tre volte la guarnigione), il **Giudice d'Arborea** manda 40 fiorini ogni 2 minuti a chi lascia in pace la Sardegna da almeno 5 minuti. Le posizioni sono vicine al vero ma non esatte: la pianura non deve diventare troppo fitta, quindi al nord fra due castelli restano almeno 139 voxel, e Bologna, Modena, Verona, Mantova, Padova e Rimini non ci sono.
+L'Italia è quella del 1350, l'anno della Gazzetta. Oltre alle casate ci sono le signorie minori che contano, che non giocano ma tengono i loro castelli finché qualcuno non li prende: gli Este a Ferrara, i Malatesta ad Ancona, il Giudicato d'Arborea a Oristano e la Corona d'Aragona a Cagliari. Bari resta un Comune libero. Ogni signoria ha il suo carattere: gli **Este** vendono Ferrara (800 fiorini, ma non sotto assedio, pulsante «Compra» nel pannello del castello: si entra senza combattere, e l'IA ogni tanto ci prova), i **Malatesta** sono voltagabbana (Ancona si arrende senza combattere a chi arriva sotto le mura con almeno 30 soldati, e comunque tre volte la guarnigione), il **Giudice d'Arborea** manda 40 fiorini ogni 2 minuti a chi lascia in pace la Sardegna da almeno 5 minuti. Le posizioni sono vicine al vero ma non esatte: la pianura non deve diventare troppo fitta, quindi al nord fra due castelli restano almeno 139 voxel, e Bologna, Modena, Verona, Mantova, Padova e Rimini non ci sono.
 
 **Modalità** (menu, sotto «Casate uguali»): *Conquista* (tutti i castelli), *A tempo* (45 minuti: vince chi ha più castelli, a parità l'esercito più grande) e *Palio* (il Drappo sta su un castello e ogni 4 minuti si sposta lontano dagli ultimi posti dove è stato, così passa vicino a tutti: chi tiene quel castello fa un punto al secondo e vince il primo a 600). Storia e tutorial sono sempre Conquista.
 
@@ -34,9 +34,9 @@ L'Italia è quella del 1350, l'anno della Gazzetta. Oltre alle casate ci sono le
 | Tasto | Azione |
 |---|---|
 | WASD / frecce, mouse sul bordo, rotella | Muovi la vista, zoom |
-| Q / E, tasto centrale | Ruota la vista |
+| Q / E, tasto centrale | Ruota la vista (N: nord in alto) |
 | Clic sinistro (anche trascinando) | Seleziona truppe o castello |
-| Doppio clic / Ctrl+clic su un soldato | Tutti i soldati di quel tipo sullo schermo |
+| Doppio clic / Ctrl+clic (Cmd+clic su Mac) su un soldato | Tutti i soldati di quel tipo sullo schermo |
 | Clic destro | Muovi e attacca. Su un muro nemico, catapulte e bombarde lo bersagliano |
 | T o F2 / Spazio | Tutta l'armata, frati esclusi / torna al castello |
 | Ctrl+1-0 / Maiusc+1-0 / 1-0 | Crea un gruppo (soldati o castello) / aggiungi / riprendilo; due volte porta la vista lì |
@@ -96,6 +96,7 @@ Il server è autoritativo: i client inviano comandi validati e ricevono snapshot
 ## Test
 
 ```bash
+tests/run_all.sh                 # tutti i test senza finestra, con tempo massimo ed errori di script (--veloce: salta i lunghi)
 "$GODOT" --headless --path . -s tests/rules.gd        # regole: conquista, vittoria, crateri, riparazioni
 "$GODOT" --headless --path . -s tests/campaign.gd     # storia: elenco, giornali, sblocchi missione per missione, vittorie e progressi
 "$GODOT" --headless --path . -s tests/news_skip.gd     # contro l'IA il giornale si chiude subito (pulsante, Spazio, Esc, Invio)
@@ -134,6 +135,12 @@ tools/pubblica_aggiornamento.sh --completa "Cosa cambia, in una riga"  # anche l
 ```
 
 Lo script alza `version.txt`, esporta i pacchetti macOS e Windows, fa commit, tag `bN` e push, e crea il Release con `gh`. Va lanciato con l'albero di git pulito.
+
+Il manifesto `aggiornamento.json` è firmato (RSA, SHA-256): lo script lo firma con la chiave privata `~/.config/meditaly/aggiornamenti_privata.pem`, che non sta nel repo e va tenuta in un backup sicuro, e il Release porta anche `aggiornamento.json.sig`. Il gioco lo controlla con la chiave pubblica scritta in `scripts/updater.gd`: senza firma valida ignora l'aggiornamento e parte con quello che ha. Se la chiave privata si perde, ne serve una nuova in `updater.gd` e una build `--completa`.
+
+Il pacchetto scaricato viene caricato solo se il suo sha256 è quello controllato dall'Updater (file `.ok` accanto). Se il gioco cade prima di arrivare al menu o alla partita, all'avvio dopo `boot.gd` butta quel pacchetto, parte con i contenuti dell'app e non lo riscarica più: arriverà il prossimo.
+
+Il manifesto indica anche l'ultimo Release con le build intere (`completa`): «Scarica» porta lì anche quando l'ultimo Release ha solo i pacchetti. Prima di pubblicare lo script fa girare `tests/run_all.sh`; se push o Release falliscono dopo il commit, dice esattamente come riprovare o annullare.
 
 Il pacchetto porta script, scene e risorse. Non porta il motore né `project.godot` o `export_presets.cfg`. Se cambi la versione di Godot o queste impostazioni usa `--completa`: chi ha un motore diverso vede «Scarica» e prende la build intera dal Release.
 

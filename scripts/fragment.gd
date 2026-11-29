@@ -11,6 +11,16 @@ var voxels: Dictionary = {}
 var n := 0
 var com := Vector3.ZERO
 var coll_radius := 32.0
+## Vedi VoxelWorld.collision_ticket: le collisioni attorno devono già sapere che questi voxel
+## non ci sono più, sennò il pezzo parte contro muri fantasma.
+var ticket := -1
+var waited := 0.0
+var _keep_t := 0.0
+## Se le collisioni non arrivano (chunk che cambiano di continuo sotto assedio), dopo
+## WAIT_LOOSE secondi bastano i corpi; dopo WAIT_MAX parte comunque (meglio di restare appeso
+## in aria per sempre: sul server l'esito del crollo aspetta che atterri).
+const WAIT_LOOSE := 1.5
+const WAIT_MAX := 5.0
 
 
 func setup(g: Node, id: int, data: PackedInt64Array) -> void:
@@ -25,8 +35,9 @@ func setup(g: Node, id: int, data: PackedInt64Array) -> void:
 	com /= n
 	global_position = com
 	coll_radius = 32.0 + pow(float(n), 0.4)
+	ticket = w.collision_ticket()
 	w.activate_collision(com, coll_radius)
-	freeze = not w.collision_ready(com, coll_radius)
+	freeze = not w.collision_ready(com, coll_radius, ticket)
 	mass = clampf(n * 0.6, 4.0, 900.0)
 	collision_layer = 2
 	collision_mask = 3
@@ -74,8 +85,14 @@ func _on_hit(_b: Node) -> void:
 
 
 func _physics_process(dt: float) -> void:
+	_keep_t += dt
+	if _keep_t >= 1.0:
+		_keep_t = 0.0
+		game.world.keep_collision(com, coll_radius)
 	if freeze:
-		if game.world.collision_ready(com, coll_radius):
+		waited += dt
+		var w: VoxelWorld = game.world
+		if w.collision_ready(com, coll_radius, ticket) or (waited > WAIT_LOOSE and w.collision_ready(com, coll_radius)) or waited > WAIT_MAX:
 			freeze = false
 			_kick()
 		return

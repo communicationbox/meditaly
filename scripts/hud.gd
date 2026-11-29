@@ -8,7 +8,7 @@ const CARD_H := 54.0
 const SALE_COLOR := Color(0.62, 1.0, 0.55)  # prezzi in saldo
 const HINT_LIFE := 7.0
 
-var game: Node
+var game: Game
 var root: Control
 var shield: UiStyle.Shield
 var house_lbl: Label
@@ -207,7 +207,7 @@ func _top_bar() -> void:
 	income_lbl.mouse_filter = Control.MOUSE_FILTER_PASS
 	h.add_child(_pair(gold_lbl, income_lbl, "moneta"))
 	faith_lbl = UiStyle.label("", 22, UiStyle.INK, true)
-	faith_lbl.tooltip_text = "Fede: serve per i poteri (tasti 1-5)"
+	faith_lbl.tooltip_text = "Fede: serve per i poteri (tasti Z X C V B)"
 	faith_lbl.mouse_filter = Control.MOUSE_FILTER_PASS
 	faith_rate_lbl = UiStyle.label("", 15, UiStyle.MUTED)
 	faith_rate_lbl.mouse_filter = Control.MOUSE_FILTER_PASS
@@ -448,7 +448,7 @@ func _castle_panel() -> void:
 	rally_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	rally_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	rr.add_child(rally_lbl)
-	rally_btn = UiStyle.button("Spegni il pentolone (%s)" % Controller.RALLY_CLEAR_KEY_NAME, "Il pranzo è finito: le reclute tornano ad aspettare davanti alla porta", func(): game.ctrl.clear_flag(), 0.0, 30.0)
+	rally_btn = UiStyle.button("Spegni il pentolone (%s)" % Controller.key_label(Controller.RALLY_CLEAR_KEY), "Il pranzo è finito: le reclute tornano ad aspettare davanti alla porta", func(): game.ctrl.clear_flag(), 0.0, 30.0)
 	rr.add_child(rally_btn)
 	rally_join_btn = UiStyle.button("", "Le reclute vanno al pentolone che c'è già: più siamo, meglio è!", func(): _join_rally(), 0.0, 30.0)
 	rr.add_child(rally_join_btn)
@@ -477,13 +477,13 @@ func _castle_panel() -> void:
 	dg.add_theme_constant_override("v_separation", 4)
 	dv.add_child(dg)
 	def_box = dp
-	_def_button(dg, "garrison", "mura", "Sulle mura", "G", "Balestrieri sui merli",
+	_def_button(dg, "garrison", "mura", "Sulle mura", Controller.key_label(Settings.key_of("garrison")), "Balestrieri sui merli",
 		"I balestrieri vicini al castello salgono sulle mura: da lassù tirano il 35% più lontano", func(): game.send_cmd("garrison", [game.ctrl.selected_castle]))
-	_def_button(dg, "repair", "ripara", "Ripara tutto", "R", "Mura intatte",
+	_def_button(dg, "repair", "ripara", "Ripara tutto", Controller.key_label(Settings.key_of("repair")), "Mura intatte",
 		"Ricostruisce tutto ciò che è crollato. Si paga subito, 0,5 fiorini a blocco, e i muratori ci mettono il tempo che serve (sotto attacco quattro volte tanto). Finché non hanno finito non si riclicca", func(): game.send_cmd("repair", [game.ctrl.selected_castle]))
-	_def_button(dg, "mangano", "mangano", "Mangano", "M", "Pietra dove clicchi",
+	_def_button(dg, "mangano", "mangano", "Mangano", Controller.key_label(Settings.key_of("mangano")), "Pietra dove clicchi",
 		"Il mangano sul mastio tira un masso dove clicchi. Da solo mira dove i nemici sono ammassati", func(): game.ctrl.start_action("mangano", game.ctrl.selected_castle))
-	_def_button(dg, "oil", "olio", "Olio bollente", "O", "25 fiorini a colata",
+	_def_button(dg, "oil", "olio", "Olio bollente", Controller.key_label(Settings.key_of("oil")), "25 fiorini a colata",
 		"Versa olio bollente dalle mura sui nemici che si accalcano sotto: 25 fiorini. Ogni tanto cade anche da solo", func(): game.ctrl.start_action("oil", game.ctrl.selected_castle))
 	v.add_child(dp)
 	root.add_child(castle_panel)
@@ -646,7 +646,7 @@ func _army_panel() -> void:
 		h.add_child(cell)
 		army_cells.append(cell)
 		army_counts.append(n)
-	army_btn = UiStyle.button("T", "Seleziona tutta l'armata (T o F2)", func(): game.ctrl.select_army(), 30.0, 30.0)
+	army_btn = UiStyle.button(Controller.key_label(Settings.key_of("army")), "Seleziona tutta l'armata (%s o F2)" % Controller.key_label(Settings.key_of("army")), func(): game.ctrl.select_army(), 30.0, 30.0)
 	army_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	h.add_child(army_btn)
 	root.add_child(army_panel)
@@ -722,12 +722,12 @@ const POWER_H := 88.0
 ## Un potere: tasto in alto a sinistra, costo a destra, icona grande al centro, nome sotto.
 func _power_card(k: int) -> Button:
 	var d: Dictionary = Defs.POWERS[k]
-	var b := UiStyle.button("", "[%s] %s: %d fede\n%s" % [d.key, d.name, d.cost, d.desc], func(): game.ctrl.start_action("power", k), POWER_W, POWER_H)
+	var b := UiStyle.button("", "[%s] %s: %d fede\n%s" % [Controller.key_label(Controller.POWER_KEYS[k]), d.name, d.cost, d.desc], func(): game.ctrl.start_action("power", k), POWER_W, POWER_H)
 	var g := Glyph.new(POWER_GLYPHS[k])
 	g.position = Vector2((POWER_W - 48.0) * 0.5, 6)
 	g.size = Vector2(48, 48)
 	b.add_child(g)
-	var key := UiStyle.label(d.key, 20, UiStyle.GOLD, true)
+	var key := UiStyle.label(Controller.key_label(Controller.POWER_KEYS[k]), 20, UiStyle.GOLD, true)
 	key.position = Vector2(9, 3)
 	b.add_child(key)
 	var cost := UiStyle.label(str(d.cost), 18, UiStyle.INK, true)
@@ -769,7 +769,7 @@ func _special_card() -> Button:
 	special_glyph.position = Vector2((POWER_W - 48.0) * 0.5, 6)
 	special_glyph.size = Vector2(48, 48)
 	special_btn.add_child(special_glyph)
-	var key := UiStyle.label("F", 20, UiStyle.INK, true)
+	var key := UiStyle.label(Controller.key_label(Controller.SPECIAL_KEY), 20, UiStyle.INK, true)
 	key.position = Vector2(9, 3)
 	special_btn.add_child(key)
 	special_name = UiStyle.label("", 16, UiStyle.INK, true)
@@ -809,7 +809,7 @@ func _minimap_panel() -> void:
 	for k in Defs.TAUNTS.size():
 		var key: String = ["I", "II", "III", "IV", "V"][k]
 		var b := UiStyle.button(key, "Sfottò: «%s»\nLo leggono tutti. Uno ogni %d secondi" % [Defs.TAUNTS[k], int(Sim.TAUNT_CD)], func(): game.send_cmd("taunt", [k]), 24.0, 22.0)
-		b.add_theme_font_size_override("font_size", 12)
+		b.add_theme_font_size_override("font_size", UiStyle.MIN_TEXT)
 		tr.add_child(b)
 		taunt_btns.append(b)
 	col.add_child(tr)
@@ -822,7 +822,7 @@ func _minimap_panel() -> void:
 func _alert() -> void:
 	alert_btn = UiStyle.button("", "Vai al castello", _on_alert, 300.0, 32.0)
 	UiStyle.style_button(alert_btn, UiStyle.DANGER, Color(1, 0.6, 0.5), UiStyle.DANGER.lightened(0.12))
-	alert_btn.add_theme_font_size_override("font_size", 15)
+	alert_btn.add_theme_font_size_override("font_size", UiStyle.MIN_TEXT)
 	alert_btn.set_anchors_preset(Control.PRESET_CENTER_TOP)
 	alert_btn.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	alert_btn.offset_top = 52
@@ -849,6 +849,89 @@ func _raise_alarm(cid: int) -> void:
 	if game.fx and game.fx.sfx and game.ctrl and game.ctrl.cam:
 		game.fx.sfx.play("horn", game.ctrl.cam.global_position, 2.0, 0.0)
 	_alarm_flash = 3.0
+
+
+## L'armata in campo presa di mira fuori dallo schermo: per i castelli c'è l'allarme, per i soldati
+## in giro no, e ci si accorgeva solo a battaglia persa. Si guarda una volta al secondo chi ha perso vita.
+var _army_hp: Dictionary = {}
+var _army_t := 0.0
+var _army_alarm_at := -999999
+var army_alert_pos := Vector3.ZERO
+
+
+func _army_watch(dt: float) -> void:
+	_army_t -= dt
+	if _army_t > 0.0 or game.ctrl == null or game.ctrl.cam == null:
+		return
+	_army_t = 1.0
+	var cam: Camera3D = game.ctrl.cam
+	var hurt := 0
+	var where := Vector3.ZERO
+	var seen := {}
+	for id: int in game.vunits:
+		var u = game.vunits[id]
+		if u.team != game.my_house:
+			continue
+		seen[id] = true
+		var before: float = float(_army_hp.get(id, u.hp))
+		_army_hp[id] = u.hp
+		if u.hp >= before - 0.001:
+			continue
+		var p: Vector3 = u.cur
+		var on_screen := not cam.is_position_behind(p) and cam.get_viewport().get_visible_rect().has_point(cam.unproject_position(p))
+		if on_screen:
+			continue
+		var near_home := false
+		for c: Dictionary in game.castles:
+			if int(c.owner) == game.my_house and (c.center as Vector3).distance_to(p) < 60.0:
+				near_home = true  # lì ci pensa l'allarme del castello
+				break
+		if not near_home:
+			hurt += 1
+			where += p
+	for id: int in _army_hp.keys():
+		if not seen.has(id):
+			_army_hp.erase(id)
+	var now := Time.get_ticks_msec()
+	if hurt < 3 or now - _army_alarm_at < 30000:
+		return
+	_army_alarm_at = now
+	army_alert_pos = where / hurt
+	notify("La tua armata è sotto attacco fuori vista: Spazio per andarci", UiStyle.DANGER_TEXT, 5.0)
+	if game.fx and game.fx.sfx:
+		game.fx.sfx.play("horn", cam.global_position, -6.0, 0.0)
+
+
+## La mischia si sente: colpi sordi dove ci si picchia vicino alla telecamera, più fitti se la battaglia
+## è grande. Prima si sentivano solo i crolli, e duecento soldati combattevano in silenzio.
+const CLASH_TYPES := [Defs.FANTE, Defs.CAVALIERE, Defs.NONNA]
+var _clash_t := 0.0
+
+
+func _clash(dt: float) -> void:
+	_clash_t -= dt
+	if _clash_t > 0.0 or game.ctrl == null or game.ctrl.cam == null or game.fx == null or game.fx.sfx == null:
+		return
+	_clash_t = 0.18
+	if game.sim != null and game.sim.paused:
+		return
+	var cam: Camera3D = game.ctrl.cam
+	var reach: float = maxf(float(game.ctrl.dist) * 1.4, 60.0)
+	var n := 0
+	var pick: Vector3 = Vector3.ZERO
+	for id: int in game.vunits:
+		var u = game.vunits[id]
+		if (int(u.flags) & 2) == 0 or not int(u.type) in CLASH_TYPES:
+			continue
+		if (u.cur as Vector3).distance_to(game.ctrl.focus) > reach:
+			continue
+		n += 1
+		if randi() % n == 0:
+			pick = u.cur  # uno a caso fra chi combatte, a pari probabilità
+	if n < 2:
+		return
+	var vol := -16.0 + 8.0 * clampf(float(n) / 30.0, 0.0, 1.0)
+	game.fx.sfx.play("hit", pick + Vector3(0, 1, 0), vol, 0.25)
 
 
 func _on_alert() -> void:
@@ -883,15 +966,15 @@ Per prendere un castello entra nel cortile e uccidi il re: è nel mastio, seduto
 Vince chi prende tutti i castelli d'Italia.""", 16))
 	hv.add_child(UiStyle.label("Comandi", 20, UiStyle.GOLD, true))
 	hv.add_child(UiStyle.label("""W A S D o frecce: muovi la vista          Rotella: avvicina e allontana
-Q / E o tasto centrale: ruota la vista    Spazio: torna al tuo castello
+Q / E o tasto centrale: ruota la vista (%s: nord in alto)    Spazio: torna al tuo castello
 Clic sinistro: seleziona, anche trascinando un riquadro
 Clic destro: manda i selezionati. Su un muro nemico, catapulte e bombarde lo colpiscono
-Doppio clic o Ctrl+clic su un soldato: tutti quelli del suo tipo sullo schermo          T o F2: tutta l'armata
+Doppio clic o Ctrl+clic (Cmd+clic su Mac) su un soldato: tutti quelli del suo tipo sullo schermo          %s o F2: tutta l'armata
 Ctrl+1-0: crea un gruppo (soldati o castello)     Maiusc+1-0: aggiungi     1-0: riprendilo, due volte per andarci
-Tab: il prossimo tuo castello (Maiusc+Tab: il precedente)          H: nascondi l'interfaccia
-Poteri: Z Parmigiano  X Vino  C Terremoto  V Scudo  B Mucche     F: potere della casata
-Difesa, con un tuo castello selezionato: G balestrieri sulle mura, R ripara tutto, M mangano, O olio bollente
-Con un tuo castello selezionato, clic destro sulla mappa: il pentolone della nonna, le reclute si radunano lì. P (o clic destro sul castello): spegnilo""", 15, UiStyle.INK))
+Tab o Backspace: il prossimo tuo castello (con Maiusc: il precedente)     %s: nascondi l'interfaccia     Esc: annulla, poi pausa
+Poteri: %s Parmigiano  %s Vino  %s Terremoto  %s Scudo  %s Mucche     %s: potere della casata
+Difesa, con un tuo castello selezionato: %s balestrieri sulle mura, %s ripara tutto, %s mangano, %s olio bollente
+Con un tuo castello selezionato, clic destro sulla mappa: il pentolone della nonna, le reclute si radunano lì. %s (o clic destro sul castello): spegnilo""" % _key_names(), 15, UiStyle.INK))
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 8)
 	row.add_child(UiStyle.button("Esci al menu", "Abbandona la partita", func(): game.get_parent().call_deferred("back_to_menu"), 180.0))
@@ -918,6 +1001,8 @@ func open_chat() -> void:
 		chat_edit.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
 		chat_edit.offset_left = 12
 		chat_edit.offset_top = -330
+		chat_edit.offset_bottom = -292  # una riga sola: senza, il campo scende fino in fondo e copre il pannello
+		chat_edit.offset_right = 432
 		chat_edit.add_theme_font_override("font", UiStyle.body_font())
 		chat_edit.add_theme_font_size_override("font_size", 16)
 		chat_edit.add_theme_stylebox_override("normal", UiStyle.panel_box(UiStyle.WALNUT, UiStyle.GOLD, 8))
@@ -1172,7 +1257,7 @@ func _build_pause() -> void:
 	quit_b.focus_mode = Control.FOCUS_NONE
 	quit_b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	quit_b.add_theme_font_override("font", UiStyle.body_font())
-	quit_b.add_theme_font_size_override("font_size", 15)
+	quit_b.add_theme_font_size_override("font_size", UiStyle.MIN_TEXT)
 	quit_b.add_theme_color_override("font_color", UiStyle.MUTED)
 	quit_b.add_theme_color_override("font_hover_color", UiStyle.DANGER_TEXT)
 	quit_b.add_theme_color_override("font_pressed_color", UiStyle.DANGER_TEXT)
@@ -1205,16 +1290,43 @@ func _open_settings() -> void:
 	_settings_panel = p
 
 
+## Le lettere dei poteri e del potere della casata, come stanno sulla tastiera di chi gioca.
+func _key_names() -> Array:
+	var out: Array = []
+	for a: String in ["north", "army", "hide_ui", "power0", "power1", "power2", "power3", "power4", "special", "garrison", "repair", "mangano", "oil", "rally_clear"]:
+		out.append(Controller.key_label(Settings.key_of(a)))
+	return out
+
+
 func toggle_help() -> void:
 	help.visible = not help.visible
 
 
+## Pausa o giornale aperti: i tasti di gioco non devono passare sotto il velo.
+func blocking() -> bool:
+	return (pause_panel != null and pause_panel.visible) or (paper_layer != null and is_instance_valid(paper_layer))
+
+
+var _ui_hidden: Array[Control] = []
+
+
 ## Tasto H: nasconde tutta l'interfaccia tranne gli avvisi importanti.
+## Rimostrandola torna visibile solo ciò che lo era prima: pausa, chat e menu chiusi restano chiusi.
 func toggle_ui() -> void:
+	if blocking():
+		return
 	hud_hidden = not hud_hidden
-	for n: Node in root.get_children():
-		if n is Control and n != alert_btn and n != event_box and n != notify_box and n != help and n != victory and n != drag_rect and n != tip:
-			(n as Control).visible = not hud_hidden
+	if hud_hidden:
+		_ui_hidden.clear()
+		for n: Node in root.get_children():
+			if n is Control and (n as Control).visible and n != alert_btn and n != event_box and n != notify_box and n != help and n != victory and n != drag_rect and n != tip:
+				(n as Control).visible = false
+				_ui_hidden.append(n as Control)
+	else:
+		for c in _ui_hidden:
+			if is_instance_valid(c):
+				c.visible = true
+		_ui_hidden.clear()
 	notify("Interfaccia nascosta: premi H per mostrarla" if hud_hidden else "", UiStyle.GOLD, 2.0)
 
 
@@ -1320,6 +1432,12 @@ func _show_intro() -> void:
 
 
 func _recruit(t: int) -> void:
+	var why := String(recruit_btns[t].get_meta("why", "")) if t < recruit_btns.size() else ""
+	if why != "":
+		notify(why, UiStyle.DANGER_TEXT, 2.5)
+		if game.fx and game.fx.sfx:
+			game.fx.sfx.play_flat("no", -10.0)
+		return
 	game.send_cmd("recruit", [game.ctrl.selected_castle, t])
 
 
@@ -1708,12 +1826,12 @@ func _sale_left() -> int:
 	if game.my_house < 0:
 		return 0
 	var row: Array = game.state[1][game.my_house]
-	return int(row[12]) if row.size() > 12 else 0
+	return int(row[Sim.HS_DISCOUNT]) if row.size() > Sim.HS_DISCOUNT else 0
 
 
 func _update_special() -> void:
 	var row: Array = game.state[1][game.my_house]
-	var left: int = row[-2]
+	var left: int = row[Sim.HS_SPECIAL]
 	special_btn.visible = left >= 0 and game.allowed("special")
 	if not special_btn.visible:
 		return
@@ -1721,7 +1839,7 @@ func _update_special() -> void:
 	if special_glyph.kind != String(pw.icon):
 		special_glyph.kind = pw.icon
 		special_name.text = pw.short
-		special_btn.tooltip_text = "[F] %s\n%s\nUno ogni %d secondi%s" % [pw.name, pw.desc, int(Sim.SPECIAL_CD),
+		special_btn.tooltip_text = "[" + Controller.key_label(Controller.SPECIAL_KEY) + "] %s\n%s\nUno ogni %d secondi%s" % [pw.name, pw.desc, int(Sim.SPECIAL_CD),
 			"\nChi difende il suo re in pericolo non ci casca" if game.my_house in Defs.DUTY_POWERS else ""]
 		special_glyph.queue_redraw()
 	special_btn.disabled = left > 0
@@ -1855,7 +1973,7 @@ func notify(text: String, col: Color, life := 4.0) -> void:
 
 func _display_name(t: int) -> String:
 	var hs: Array = game.state[1]
-	return String(hs[t][4]) if t < hs.size() and hs[t][4] != "" else String(Defs.HOUSES[t].name)
+	return String(hs[t][Sim.HS_NAME]) if t < hs.size() and hs[t][Sim.HS_NAME] != "" else String(Defs.HOUSES[t].name)
 
 
 # ---------------------------------------------------------------- aggiornamento stato
@@ -1869,9 +1987,9 @@ func on_state() -> void:
 	alert_castle = -1
 	var attacked := 0
 	for i in cs.size():
-		var o: int = cs[i][0]
+		var o: int = cs[i][Sim.CS_OWNER]
 		counts[o] = int(counts.get(o, 0)) + 1
-		var hit: bool = o == game.my_house and cs[i][7]
+		var hit: bool = o == game.my_house and cs[i][Sim.CS_ATTACKED]
 		if o == game.my_house and _owner_prev.get(i, o) != o:
 			_alarm_at[i] = Time.get_ticks_msec()
 		_owner_prev[i] = o
@@ -1915,7 +2033,7 @@ func on_state() -> void:
 		faith_rate_lbl.text = ("+%.1f/s" % fr).replace(".", ",") if fr > 0.0 else "senza chiesa"
 		faith_rate_lbl.add_theme_color_override("font_color", UiStyle.MUTED if fr > 0.0 else UiStyle.DANGER_TEXT)
 		var me_row: Array = game.state[1][game.my_house]
-		var excom: int = int(me_row[10]) if me_row.size() > 10 else 0
+		var excom: int = int(me_row[Sim.HS_EXCOM]) if me_row.size() > Sim.HS_EXCOM else 0
 		if excom > 0:
 			faith_rate_lbl.text = "scomunicati %ds" % excom
 		faith_lbl.tooltip_text = ("Fede +%.1f/s da chiese e frati che pregano. Serve per i poteri (tasti Z X C V B)" % fr) if fr > 0.0 else "Niente Fede: costruisci una chiesa e recluta frati che le preghino accanto"
@@ -1927,7 +2045,7 @@ func on_state() -> void:
 	else:
 		house_lbl.text = "Spettatore"
 	var my_row: Array = game.state[1][game.my_house] if game.my_house >= 0 else []
-	var tcd: int = int(my_row[9]) if my_row.size() > 9 else 0
+	var tcd: int = int(my_row[Sim.HS_TAUNT]) if my_row.size() > Sim.HS_TAUNT else 0
 	for b: Button in taunt_btns:
 		b.disabled = tcd > 0
 	taunt_lbl.text = ("Sfottò %ds" % tcd) if tcd > 0 else "Sfottò"
@@ -1966,11 +2084,11 @@ func _update_rank(counts: Dictionary, hs: Array) -> void:
 		(r.shield as Control).queue_redraw()
 		# storia: si vede solo chi è in gioco in questa missione (il Conte e i nemici col loro nome buffo)
 		var story: bool = game.mission != null
-		(r.row as Control).visible = not story or t == game.my_house or n > 0 or String(hs[t][4]) != ""
+		(r.row as Control).visible = not story or t == game.my_house or n > 0 or String(hs[t][Sim.HS_NAME]) != ""
 		var nm: String = _display_name(t)
 		if t == game.my_house:
 			nm += " (tu)"
-		elif not hs[t][3] and not story:
+		elif not hs[t][Sim.HS_AI] and not story:
 			nm += " (giocatore)"
 		(r.row as Control).tooltip_text = "%s: %s" % [nm, ("%d castell%s" % [n, "o" if n == 1 else "i"]) if n > 0 else "caduta"]
 		(r.count as Label).text = str(n) if n > 0 else "-"
@@ -1984,15 +2102,15 @@ func _update_labels(cs: Array) -> void:
 		if int(row[0]) == game.my_house:
 			owned += 1
 	for i in cs.size():
-		var o: int = cs[i][0]
-		var cap: float = cs[i][1]
+		var o: int = cs[i][Sim.CS_OWNER]
+		var cap: float = cs[i][Sim.CS_CAPTURE]
 		var is_mine: bool = o == game.my_house
 		var l := labels[i]
 		l.transparency = 1.0 if i == _banner_castle and is_instance_valid(_banner_box) else 0.0
 		var extra := ""
 		if cap > 0.0:
 			extra = "\n%s ferito %d%%" % [Defs.castle_boss(game.castles[i], o).trim_prefix("il "), int(cap * 100.0)]
-		if is_mine and cs[i][7]:
+		if is_mine and cs[i][Sim.CS_ATTACKED]:
 			l.text = "SOTTO ATTACCO!\n%s%s" % [game.castles[i].name, extra]
 			l.modulate = UiStyle.DANGER_TEXT
 			l.font_size = 30
@@ -2102,6 +2220,8 @@ func _process(dt: float) -> void:
 			for vp in _portrait_vps:
 				vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	_hint_t -= dt
+	_army_watch(dt)
+	_clash(dt)
 	_refresh_panels()
 	_update_tip(dt)
 	drag_rect.queue_redraw()
@@ -2120,16 +2240,16 @@ func _process(dt: float) -> void:
 	if not game.state.is_empty():
 		var cs: Array = game.state[0]
 		for i in cs.size():
-			if int(cs[i][0]) == game.my_house and cs[i][7]:
+			if int(cs[i][Sim.CS_OWNER]) == game.my_house and cs[i][Sim.CS_ATTACKED]:
 				ring_mats[i].albedo_color = UiStyle.DANGER.lerp(Color(1.0, 0.85, 0.8), fast * 0.6)
 				rings[i].visible = true
-			elif int(cs[i][0]) == game.my_house:
+			elif int(cs[i][Sim.CS_OWNER]) == game.my_house:
 				ring_mats[i].albedo_color = UiStyle.GOLD.lerp(Color(1.0, 0.95, 0.7), pulse * 0.5)
 				rings[i].visible = true
 			elif i == game.ctrl.selected_castle:
 				ring_mats[i].albedo_color = Color.WHITE
 				rings[i].visible = true
-			elif int(cs[i][0]) != game.my_house:
+			elif int(cs[i][Sim.CS_OWNER]) != game.my_house:
 				rings[i].visible = false
 
 
@@ -2248,7 +2368,7 @@ func drappo_castle() -> int:
 ## Il carattere di ogni signoria minore, come lo racconta il pannello del castello.
 const LORD_TRAITS := {
 	"compra": "Si vende: chi paga entra senza combattere",
-	"voltagabbana": "Voltagabbana: si arrende senza combattere a chi arriva con almeno 100 soldati",
+	"voltagabbana": "Voltagabbana: si arrende senza combattere a chi arriva con almeno 30 soldati",
 	"tributo": "Il Giudice paga 40 fiorini ogni 2 minuti a chi lascia in pace la Sardegna",
 }
 
@@ -2290,7 +2410,7 @@ func _refresh_panels() -> void:
 
 func _refresh_castle(cid: int) -> void:
 	var c: Array = game.state[0][cid]
-	var o: int = c[0]
+	var o: int = c[Sim.CS_OWNER]
 	var mine: bool = o == game.my_house
 	castle_title.text = game.castles[cid].name
 	castle_shield.color = game.castles[cid].lord_color if o == Defs.NEUTRAL and _lord_of(cid) != "" else Defs.HOUSES[o].color
@@ -2307,23 +2427,23 @@ func _refresh_castle(cid: int) -> void:
 	else:
 		castle_info.text = "Castello nemico: %s" % _display_name(o)
 		castle_info.add_theme_color_override("font_color", UiStyle.DANGER_TEXT)
-	integ_bar.value = c[3]
-	integ_lbl.text = "%d%%" % int(float(c[3]) * 100.0)
-	cap_row.visible = float(c[1]) > 0.0
-	cap_bar.value = c[1]
-	cap_lbl.text = "%d%%" % int(float(c[1]) * 100.0)
-	var q: Array = c[8]
+	integ_bar.value = c[Sim.CS_INTEG]
+	integ_lbl.text = "%d%%" % int(float(c[Sim.CS_INTEG]) * 100.0)
+	cap_row.visible = float(c[Sim.CS_CAPTURE]) > 0.0
+	cap_bar.value = c[Sim.CS_CAPTURE]
+	cap_lbl.text = "%d%%" % int(float(c[Sim.CS_CAPTURE]) * 100.0)
+	var q: Array = c[Sim.CS_QUEUE]
 	var qw: Control = queue_row.get_meta("wrap")
 	# mura rovinate, reclute più lente: lo si dice accanto alla coda
 	var ql := qw.find_child("q_lbl", true, false) as Label
 	if ql != null:
-		var sp := int(round(clampf(float(c[3]), Sim.RECRUIT_MIN, 1.0) * 100.0))
+		var sp := int(round(clampf(float(c[Sim.CS_INTEG]), Sim.RECRUIT_MIN, 1.0) * 100.0))
 		ql.text = "In arrivo" if sp >= 99 else "In arrivo · %d%%" % sp
 		ql.add_theme_color_override("font_color", UiStyle.MUTED if sp >= 99 else UiStyle.DANGER_TEXT)
-		ql.tooltip_text = "" if sp >= 99 else "Le mura sono al %d%%: le reclute escono al %d%% della velocità. Ripara per tornare al massimo" % [int(float(c[3]) * 100.0), sp]
+		ql.tooltip_text = "" if sp >= 99 else "Le mura sono al %d%%: le reclute escono al %d%% della velocità. Ripara per tornare al massimo" % [int(float(c[Sim.CS_INTEG]) * 100.0), sp]
 	qw.visible = mine and not q.is_empty()
 	if qw.visible:
-		queue_bar.value = c[9]
+		queue_bar.value = c[Sim.CS_QPROG]
 		for k in QUEUE_SLOTS:
 			var slot := queue_pics[k].get_parent() as Control
 			slot.visible = k < q.size()
@@ -2378,7 +2498,16 @@ func _refresh_castle(cid: int) -> void:
 		var d: Dictionary = Defs.UNITS[t]
 		var cost: int = ceili(float(d.cost) * 0.5) if sale > 0 else int(d.cost)
 		var can := g >= cost and (t != Defs.FRATE or church) and not at_cap
-		recruit_btns[t].disabled = not can
+		# non disabilitato: il clic deve poter dire perché no (un pulsante spento non risponde)
+		var why := ""
+		if at_cap:
+			why = "Limite di %d truppe raggiunto: conquista castelli per alzarlo" % cap
+		elif t == Defs.FRATE and not church:
+			why = "Il frate vuole una chiesa: costruiscila dalla scheda Costruzioni"
+		elif g < cost:
+			why = "%s: servono %d fiorini, ne hai %d" % [d.name, cost, g]
+		recruit_btns[t].set_meta("why", why)
+		recruit_btns[t].modulate = Color.WHITE if can else Color(1, 1, 1, 0.5)
 		var tip := "%s: %d fiorini\n%s\nVita %d · Velocità %d" % [d.name, d.cost, d.desc, d.hp, int(d.speed)]
 		if sale > 0:
 			tip = "%s: %d fiorini invece di %d, saldi ancora per %d secondi\n%s\nVita %d · Velocità %d" % [d.name, cost, d.cost, sale, d.desc, d.hp, int(d.speed)]
@@ -2390,18 +2519,18 @@ func _refresh_castle(cid: int) -> void:
 		if recruit_btns[t].tooltip_text != tip:
 			recruit_btns[t].tooltip_text = tip
 		recruit_cost[t].add_theme_color_override("font_color", (SALE_COLOR if sale > 0 else UiStyle.GOLD) if can else UiStyle.DANGER_TEXT)
-	var mg: float = c[5]
-	var ol: float = c[6]
+	var mg: float = c[Sim.CS_SHOT_CD]
+	var ol: float = c[Sim.CS_OIL_CD]
 	(def_btns["mangano"] as Button).disabled = mg > 0.0
 	_def_state("mangano", "Pronto fra %d s" % ceili(mg) if mg > 0.0 else "")
 	(def_btns["oil"] as Button).disabled = ol > 0.0 or g < 25
 	_def_state("oil", ("Pronto fra %d s" % ceili(ol)) if ol > 0.0 else ("Servono 25 fiorini" if g < 25 else ""))
 	# ripara tutto: costo e tempo prima, avanzamento durante i lavori
-	var miss: int = int(c[12]) if c.size() > 12 else 0
+	var miss: int = int(c[Sim.CS_MISSING]) if c.size() > Sim.CS_MISSING else 0
 	var rb := def_btns["repair"] as Button
-	if c[4]:
+	if c[Sim.CS_REPAIR]:
 		rb.disabled = true
-		_def_state("repair", "Lavori: %d%%" % int(float(c[11]) * 100.0))
+		_def_state("repair", "Lavori: %d%%" % int(float(c[Sim.CS_REPAIR_PROG]) * 100.0))
 	elif miss <= 0:
 		rb.disabled = true
 		_def_state("repair", "")
@@ -2482,11 +2611,6 @@ func _set_tab(k: int) -> void:
 		tab_btns[i].set_pressed_no_signal(i == k)
 
 
-## Il vecchio «+ Costruisci»: ora porta alla scheda Costruzioni del castello.
-func _open_build() -> void:
-	_set_tab(1)
-
-
 func _build_card(k: int) -> Button:
 	var d: Dictionary = Defs.BUILDINGS[k]
 	var pw := ""
@@ -2565,7 +2689,7 @@ func _refresh_powers() -> void:
 	power_board.visible = any_power or special_btn.visible
 	faith_pair.visible = game.allowed("faith")
 	taunt_row.visible = game.allowed("taunts")
-	var hcd: Array = game.state[1][game.my_house][2]
+	var hcd: Array = game.state[1][game.my_house][Sim.HS_CD]
 	var fa: int = game.faith()
 	for k in power_btns.size():
 		var d: Dictionary = Defs.POWERS[k]
@@ -2573,7 +2697,7 @@ func _refresh_powers() -> void:
 		var poor: bool = fa < int(d.cost)
 		var locked: bool = not game.has_shop(Defs.POWER_BUILDING[k])
 		power_btns[k].disabled = cd > 0.0 or poor or locked
-		var tip := "[%s] %s: %d fede\n%s" % [d.key, d.name, d.cost, d.desc]
+		var tip := "[%s] %s: %d fede\n%s" % [Controller.key_label(Controller.POWER_KEYS[k]), d.name, d.cost, d.desc]
 		if locked:
 			tip += "\nServe: %s in un tuo castello" % Defs.BUILDINGS[Defs.POWER_BUILDING[k]].name
 		if power_btns[k].tooltip_text != tip:
@@ -2665,9 +2789,27 @@ class Minimap:
 	func _draw() -> void:
 		var sx := size.x / Defs.WX
 		var sz := size.y / Defs.WZ
+		# quello che inquadra la telecamera: i quattro angoli dello schermo proiettati sul terreno,
+		# così il riquadro gira e si allarga come la vista vera
 		var f: Vector3 = game.ctrl.focus
-		var half: float = game.ctrl.dist * 0.45
-		draw_rect(Rect2((f.x - half) * sx, (f.z - half) * sz, half * 2 * sx, half * 2 * sz), Color(1, 1, 1, 0.8), false, 1.0)
+		var cam: Camera3D = game.ctrl.cam
+		var pts := PackedVector2Array()
+		if cam != null and cam.is_inside_tree():
+			var vs := cam.get_viewport().get_visible_rect().size
+			var far: float = float(game.ctrl.dist) * 3.0
+			for sp: Vector2 in [Vector2.ZERO, Vector2(vs.x, 0), vs, Vector2(0, vs.y)]:
+				var o := cam.project_ray_origin(sp)
+				var n := cam.project_ray_normal(sp)
+				var t := far
+				if n.y < -0.001:
+					t = minf((f.y - o.y) / n.y, far)
+				var g := o + n * t
+				pts.append(Vector2(clampf(g.x * sx, 0.0, size.x), clampf(g.z * sz, 0.0, size.y)))  # resta dentro la minimappa
+			pts.append(pts[0])
+			draw_polyline(pts, Color(1, 1, 1, 0.8), 1.0, true)
+		else:
+			var half: float = game.ctrl.dist * 0.45
+			draw_rect(Rect2((f.x - half) * sx, (f.z - half) * sz, half * 2 * sx, half * 2 * sz), Color(1, 1, 1, 0.8), false, 1.0)
 		var pulse := 0.5 + 0.5 * sin(Time.get_ticks_msec() / 300.0)
 		var drc: int = game.hud.drappo_castle() if game.hud else -1
 		for c: Dictionary in game.castles:
@@ -2680,7 +2822,7 @@ class Minimap:
 				draw_arc(pt, 7.0 + pulse * 3.0, 0.0, TAU, 20, Color(1.0, 0.82, 0.25), 2.0, true)
 			if o == game.my_house:
 				# il proprio castello è l'unico a rombo, con alone dorato (rosso e largo se lo attaccano)
-				if not game.state.is_empty() and game.state[0][c.id][7]:
+				if not game.state.is_empty() and game.state[0][c.id][Sim.CS_ATTACKED]:
 					var fp := 0.5 + 0.5 * sin(Time.get_ticks_msec() / 120.0)
 					draw_arc(pt, 10.0 + fp * 8.0, 0.0, TAU, 24, UiStyle.DANGER_TEXT, 3.0, true)
 				draw_arc(pt, 8.0 + pulse * 4.0, 0.0, TAU, 20, UiStyle.GOLD, 2.0, true)

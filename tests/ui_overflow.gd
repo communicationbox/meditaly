@@ -94,4 +94,4 @@ func _run() -> void:
 	await RenderingServer.frame_post_draw
 	root.get_texture().get_image().save_png(out + "/o_pause.png")
 	print("FALLITI: ", fails)
-	quit(fails)
+	quit(mini(fails, 1))  # 256 errori darebbero 0: il codice di uscita è un byte

@@ -3,6 +3,7 @@ extends PanelContainer
 ## Riquadro in basso a destra nel menu: il numero di versione e il pulsante per aggiornare.
 ## «Cerca aggiornamenti» controlla il Release, scarica il pacchetto nuovo e riavvia da solo il gioco.
 ## Se il controllo d'avvio ha già trovato e scaricato una versione, propone «Aggiorna ora».
+## «Scarica» apre l'ultimo Release con le build intere (info.page, dal manifesto firmato).
 ## Compare solo a menu svelato (non sopra la pergamena di caricamento). Lo stato sta nell'Updater:
 ## tornando al menu da una partita il riquadro nuovo lo ritrova.
 
@@ -73,6 +74,10 @@ func _refresh() -> void:
 			info.text = "Hai l'ultima versione."
 		"failed":
 			info.text = "Non riesco a collegarmi: riprova più tardi."
+		"rejected":
+			info.text = "La versione trovata non ha una firma valida: la ignoro."
+		"broken":
+			info.text = "La versione %d non è partita su questo computer: aspetto la prossima." % nb
 		"downloading":
 			info.text = "Scarico la versione %d… %d%%" % [nb, int(updater.progress() * 100)]
 		"restarting":
@@ -86,5 +91,5 @@ func _refresh() -> void:
 			title.text = "Versione %d disponibile" % nb
 			info.text = "Questa volta va scaricato di nuovo tutto il gioco."
 			btn.text = "Scarica"
-			btn.tooltip_text = "Apre la pagina della nuova versione"
+			btn.tooltip_text = "Apre la pagina del Release con il gioco completo"
 	info.visible = info.text != ""

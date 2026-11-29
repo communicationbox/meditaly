@@ -14,12 +14,14 @@ const GOLD := Color(0.95, 0.76, 0.22)
 
 var st: SurfaceTool
 var s := 1.0
+var _vc := 0  # vertici già aggiunti alla mesh in costruzione: le facce sono indicizzate
 
 
 func _begin(scale_: float = 1.0) -> void:
 	st = SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	s = scale_
+	_vc = 0
 
 
 func _b(a: Vector3, b: Vector3, col: Color, part: int = 0, pivot: float = 0.0, team := false) -> void:
@@ -27,15 +29,21 @@ func _b(a: Vector3, b: Vector3, col: Color, part: int = 0, pivot: float = 0.0, t
 	var size := (b - a)
 	var c := col
 	c.a = 0.0 if team else 1.0
+	var uv := Vector2(part / 10.0, pivot * s)
+	# ogni faccia: 4 vertici con la sua normale (spigoli netti) e 2 triangoli indicizzati,
+	# 24 vertici a scatola invece di 36
 	for d in 6:
 		var cs: Array = VoxelWorld._f_c[d]
 		var nrm: Vector3 = VoxelWorld._f_n[d]
-		for t in [0, 1, 2, 0, 2, 3]:
+		for t in 4:
 			var v: Vector3 = cs[t]
 			st.set_color(c)
 			st.set_normal(nrm)
-			st.set_uv(Vector2(part / 10.0, pivot * s))
+			st.set_uv(uv)
 			st.add_vertex((a + Vector3(v.x * size.x, v.y * size.y, v.z * size.z)) * s)
+		st.add_index(_vc); st.add_index(_vc + 1); st.add_index(_vc + 2)
+		st.add_index(_vc); st.add_index(_vc + 2); st.add_index(_vc + 3)
+		_vc += 4
 
 
 func _legs(col: Color, y := 0.72) -> void:

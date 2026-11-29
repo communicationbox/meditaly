@@ -131,7 +131,7 @@ const MISSIONS := [
 	{ # 5
 		"title": "Il portone",
 		"minutes": "3",
-		"setup": {"gold": 300, "army": {Defs.FANTE: 7, Defs.ARIETE: 2}, "owners": {4: 1}, "pnames": {1: "il Podestà di Ferrara"}, "guards": {4: [14, 7, 0]}},
+		"setup": {"gold": 300, "army": {Defs.FANTE: 7, Defs.ARIETE: 2}, "owners": {4: 1}, "pnames": {1: "il Podestà di Ferrara"}, "guards": {4: [9, 2, 0]}, "defend": [1], "cap": 0.3},
 		"goal": {"kind": "capture", "castles": [4]},
 		"unlock": {"units": [Defs.ARIETE]},
 		"intro": {
@@ -189,7 +189,7 @@ const MISSIONS := [
 	{ # 7
 		"title": "Due castelli, un Conte",
 		"minutes": "7-8",
-		"setup": {"gold": 500, "army": {Defs.FANTE: 6, Defs.BALESTRIERE: 4}, "owners": {4: 0, 5: 4, 2: 2}, "pnames": {4: "il Signore di Firenze", 2: "il Doge di Venezia"}, "ai": [4, 2], "aggr": 2.2},
+		"setup": {"gold": 500, "army": {Defs.FANTE: 6, Defs.BALESTRIERE: 4}, "owners": {4: 0, 5: 4, 2: 2}, "pnames": {4: "il Signore di Firenze", 2: "il Doge di Venezia"}, "ai": [4, 2], "aggr": 2.2, "hunt": false},
 		"goal": {"kind": "hold", "castles": [6, 4], "secs": 360},
 		"unlock": {"defense": ["mangano", "oil"], "groups": true},
 		"intro": {
@@ -247,7 +247,7 @@ const MISSIONS := [
 	{ # 9
 		"title": "Il Parmigiano",
 		"minutes": "4-5",
-		"setup": {"gold": 450, "faith": 80, "army": {Defs.FANTE: 6, Defs.BALESTRIERE: 2}, "owners": {4: 1}, "pnames": {1: "il Podestà di Ferrara"}, "guards": {4: [12, 6, 0]}},
+		"setup": {"gold": 450, "faith": 80, "army": {Defs.FANTE: 6, Defs.BALESTRIERE: 2}, "owners": {4: 1}, "pnames": {1: "il Podestà di Ferrara"}, "guards": {4: [12, 6, 0]}, "defend": [1], "cap": 0.45, "attack": {"house": 1, "units": {Defs.FANTE: 6}, "at": 120.0, "every": 120.0}},
 		"goal": {"kind": "capture", "castles": [4]},
 		"unlock": {"build": [Defs.B_CASEIFICIO], "powers": [Defs.P_PARMIGIANO]},
 		"intro": {
@@ -276,7 +276,7 @@ const MISSIONS := [
 	{ # 10
 		"title": "Assedio vero",
 		"minutes": "8-10",
-		"setup": {"gold": 900, "faith": 150, "army": {Defs.FANTE: 12, Defs.BALESTRIERE: 4, Defs.CAVALIERE: 2, Defs.CATAPULTA: 2}, "owners": {7: 5}, "pnames": {5: "il Re di Roma"}, "ai": [5], "aggr": 0.3, "cap": 0.5, "guards": {7: [16, 8, 2]}},
+		"setup": {"gold": 900, "faith": 150, "army": {Defs.FANTE: 12, Defs.BALESTRIERE: 4, Defs.CAVALIERE: 2, Defs.CATAPULTA: 2}, "owners": {7: 5}, "pnames": {5: "il Re di Roma"}, "ai": [5], "aggr": 0.3, "cap": 1.0, "first_attack": 240.0, "guards": {7: [16, 8, 2]}},
 		"goal": {"kind": "capture", "castles": [7]},
 		"unlock": {
 			"units": [Defs.BOMBARDA],
@@ -309,7 +309,7 @@ const MISSIONS := [
 	{ # 11
 		"title": "Le casate si svegliano",
 		"minutes": "7-8",
-		"setup": {"gold": 900, "faith": 100, "army": {Defs.FANTE: 16, Defs.BALESTRIERE: 6, Defs.CAVALIERE: 4}, "owners": {4: 1, 5: 4}, "pnames": {1: "il Marchese di Ferrara", 4: "il Signore di Firenze"}, "ai": [1, 4], "aggr": 0.5, "cap": 0.3, "guards": {4: [5, 2, 0], 5: [5, 2, 0]}},
+		"setup": {"gold": 900, "faith": 100, "army": {Defs.FANTE: 12, Defs.BALESTRIERE: 5, Defs.CAVALIERE: 3}, "owners": {4: 1, 5: 4}, "pnames": {1: "il Marchese di Ferrara", 4: "il Signore di Firenze"}, "ai": [1, 4], "aggr": 0.9, "cap": 0.45, "first_attack": 150.0, "guards": {4: [6, 2, 1], 5: [6, 2, 1]}, "attack": {"house": 1, "units": {Defs.FANTE: 8, Defs.BALESTRIERE: 2}, "at": 150.0}},
 		"goal": {"kind": "capture", "castles": [4, 5]},
 		"unlock": {"units": [Defs.NONNA, Defs.MENESTRELLO], "special": true, "events": true, "taunts": true},
 		"intro": {
@@ -338,7 +338,7 @@ const MISSIONS := [
 	{ # 12
 		"title": "Re d'Italia",
 		"minutes": "10",
-		"setup": {"gold": 1500, "faith": 150, "army": {Defs.FANTE: 18, Defs.BALESTRIERE: 8, Defs.CAVALIERE: 4, Defs.CATAPULTA: 2}, "owners": {4: 1, 5: 4, 7: 5}, "pnames": {1: "il Marchese di Ferrara", 4: "il Signore di Firenze", 5: "il Re di Roma"}, "ai": [1, 4, 5], "aggr": 0.6, "cap": 0.3, "guards": {4: [5, 2, 0], 5: [5, 2, 0], 7: [5, 2, 0]}},
+		"setup": {"gold": 1500, "faith": 150, "army": {Defs.FANTE: 18, Defs.BALESTRIERE: 8, Defs.CAVALIERE: 4, Defs.CATAPULTA: 2}, "owners": {4: 1, 5: 4, 7: 5}, "pnames": {1: "il Marchese di Ferrara", 4: "il Signore di Firenze", 5: "il Re di Roma"}, "ai": [1, 4, 5], "aggr": 0.6, "cap": 0.4, "guards": {4: [5, 2, 0], 5: [5, 2, 0], 7: [5, 2, 0]}},
 		"goal": {"kind": "capture", "castles": [4, 5, 7], "finale": true},
 		"unlock": {"all": true},
 		"intro": {
@@ -369,7 +369,9 @@ const MISSIONS := [
 
 ## setup: gold, faith (fiorini e Fede iniziali), army (soldati del Conte davanti al castello), owners (castello → casata;
 ## gli altri sono liberi), pnames (nomi buffi delle casate nemiche), guards (castello → [fanti, balestrieri, cavalieri]),
-## ai (casate nemiche che giocano da sole), aggr (quanto attaccano), cap (quanto esercito possono avere, 1 = normale), attack (ondate mandate contro Borgo Spigolo:
+## ai (casate nemiche che giocano da sole), defend (casate che difendono il loro castello: mura, riparazioni, reclute,
+## ma non escono), hunt (false: le IA prendono anche i castelli liberi, non solo quelli del Conte), aggr (quanto attaccano), first_attack (secondi prima della prima uscita, se no 60/aggr),
+## cap (quanto esercito possono avere, 1 = normale), attack (ondate mandate contro Borgo Spigolo:
 ## house, units, at = secondo della prima, every = ogni quanto, times = quante), hints (suggerimenti passo passo).
 ## goal: capture (castles), survive (secs), waves (respingi tutte le ondate), faith (amount), hold (castles, secs).
 ## La casata del Conte: blu, come i Savoia (i Savoia non giocano nella storia).

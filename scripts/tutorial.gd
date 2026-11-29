@@ -5,7 +5,7 @@ extends CanvasLayer
 
 const REINFORCE_EVERY := 10.0
 
-var game: Node
+var game: Game
 var sim: Sim
 var hud: Hud
 var ctrl: Controller
@@ -274,7 +274,7 @@ func _enter_select() -> void:
 
 
 func _done_select() -> bool:
-	return game.renderer.selected.size() >= 8
+	return game.renderer.selected.size() >= (6 if story else 8)  # nella storia si parte con 6 fanti in campo
 
 
 func _done_move() -> bool:

@@ -2,7 +2,7 @@ class_name Controller
 extends Node3D
 ## Telecamera RTS, selezione, ordini e mira di poteri e difese.
 
-var game: Node
+var game: Game
 var cam: Camera3D
 var focus := Vector3(Defs.WX / 2.0, 12, Defs.WZ / 3.0)
 var dist := 95.0
@@ -62,6 +62,11 @@ func setup(g: Node) -> void:
 
 func focus_home() -> void:
 	if game.my_house < 0:
+		return
+	# subito dopo l'avviso dell'armata attaccata, Spazio porta lì (una volta), poi torna a casa
+	if game.hud and Time.get_ticks_msec() - int(game.hud._army_alarm_at) < 8000 and game.hud.army_alert_pos != Vector3.ZERO:
+		focus = game.hud.army_alert_pos
+		game.hud.army_alert_pos = Vector3.ZERO
 		return
 	for c: Dictionary in game.castles:
 		if game.castle_owner(c.id) == game.my_house:
@@ -246,7 +251,8 @@ func _process(dt: float) -> void:
 		_cine_tick(dt)
 		return
 	var pan := Vector2.ZERO
-	if not _typing():
+	var blocked: bool = game.hud != null and game.hud.blocking()
+	if not _typing() and not blocked:
 		if Input.is_physical_key_pressed(KEY_W) or Input.is_physical_key_pressed(KEY_UP): pan.y -= 1
 		if Input.is_physical_key_pressed(KEY_S) or Input.is_physical_key_pressed(KEY_DOWN): pan.y += 1
 		if Input.is_physical_key_pressed(KEY_A) or Input.is_physical_key_pressed(KEY_LEFT): pan.x -= 1
@@ -257,7 +263,7 @@ func _process(dt: float) -> void:
 	var mp := vp.get_mouse_position()
 	var sz := vp.get_visible_rect().size
 	var paused: bool = game.hud != null and game.hud.pause_panel != null and game.hud.pause_panel.visible
-	if _mouse_in and not paused and DisplayServer.window_is_focused():
+	if _mouse_in and not paused and not blocked and DisplayServer.window_is_focused():
 		pan += edge_pan(mp, sz)
 	var speed := dist * 1.15
 	var right := Vector3(cos(yaw), 0, -sin(yaw))
@@ -273,9 +279,12 @@ func _process(dt: float) -> void:
 	var pitch := lerpf(deg_to_rad(36.0), deg_to_rad(68.0), clampf((dist - 25.0) / 280.0, 0.0, 1.0))
 	var back := Vector3(sin(yaw) * cos(pitch), sin(pitch), cos(yaw) * cos(pitch))
 	var pos := focus + back * dist
-	var shake: float = game.fx.shake if game.fx else 0.0
+	var shake: float = (game.fx.shake if game.fx else 0.0) * Settings.shake
 	if shake > 0.0:
-		pos += Vector3(_rng.randf_range(-1, 1), _rng.randf_range(-1, 1), _rng.randf_range(-1, 1)) * shake * 0.7
+		# oscillazione morbida a tre frequenze, non un salto a caso per fotogramma: trema, non sfarfalla
+		var t := Time.get_ticks_msec() / 1000.0
+		var w := Vector3(sin(t * 31.0), sin(t * 37.0 + 1.3), sin(t * 43.0 + 2.6))
+		pos += w * shake * 0.7
 	# la telecamera resta sopra terreno e mura
 	var above := float(game.world.top_y(int(pos.x), int(pos.z))) + 2.0
 	if pos.y < above:
@@ -461,6 +470,12 @@ func _unhandled_input(event: InputEvent) -> void:
 			end_cinematic()
 			get_viewport().set_input_as_handled()
 		return
+	if game.hud != null and game.hud.blocking():
+		# sotto pausa o giornale passa solo Esc, che chiude la pausa
+		var kb := event as InputEventKey
+		if kb != null and kb.pressed and not kb.echo and kb.physical_keycode == KEY_ESCAPE and game.hud.pause_panel != null and game.hud.pause_panel.visible:
+			game.hud.toggle_pause()
+		return
 	if event is InputEventMouseButton:
 		var e := event as InputEventMouseButton
 		if e.button_index == MOUSE_BUTTON_WHEEL_UP and e.pressed:
@@ -512,29 +527,87 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 ## I tasti dei poteri, nell'ordine di Defs.POWERS: sotto la mano sinistra, accanto a WASD.
-const POWER_KEYS: Array[Key] = [KEY_Z, KEY_X, KEY_C, KEY_V, KEY_B]
+static var POWER_KEYS: Array[Key] = [KEY_Z, KEY_X, KEY_C, KEY_V, KEY_B]
 const POWER_KEY_NAMES := ["Z", "X", "C", "V", "B"]
-const SPECIAL_KEY := KEY_F
+static var SPECIAL_KEY := KEY_F
 const SPECIAL_KEY_NAME := "F"
 ## Toglie la bandiera di raduno del castello selezionato.
-const RALLY_CLEAR_KEY := KEY_P
+static var RALLY_CLEAR_KEY := KEY_P
+
+
+## Rilegge i tasti scelti nelle impostazioni (Settings.KEY_ACTIONS).
+static func reload_keys() -> void:
+	for i in 5:
+		POWER_KEYS[i] = Settings.key_of("power%d" % i)
+	SPECIAL_KEY = Settings.key_of("special")
+	RALLY_CLEAR_KEY = Settings.key_of("rally_clear")
 const RALLY_CLEAR_KEY_NAME := "P"
 
 
+## Il nome del tasto come è stampato sulla tastiera di chi gioca: i comandi stanno sui tasti fisici
+## (Z su QWERTY è W su AZERTY), quindi l'etichetta va tradotta, se no indica il tasto sbagliato.
+static func key_label(k: Key) -> String:
+	if DisplayServer.get_name() == "headless":
+		return OS.get_keycode_string(k)
+	var lk := DisplayServer.keyboard_get_label_from_physical(k)
+	var t := OS.get_keycode_string(lk if lk != KEY_NONE else k)
+	return t if t != "" else OS.get_keycode_string(k)
+
+
 func _on_key(k: Key) -> void:
+	reload_keys()
 	var pk := POWER_KEYS.find(k)
 	if pk >= 0 and game.allowed("power", pk):
 		start_action("power", pk)
 		return
-	match k:
-		SPECIAL_KEY:
+	# i comandi che si possono rimappare: dal tasto al nome del comando
+	var act := ""
+	for a: Array in Settings.KEY_ACTIONS:
+		if Settings.key_of(a[0]) == k:
+			act = a[0]
+			break
+	match act:
+		"special":
 			if game.allowed("special"): start_special()
+			return
+		"army":
+			select_army()
+			return
+		"garrison":
+			if selected_castle >= 0 and game.allowed("defense", "garrison"): game.send_cmd("garrison", [selected_castle])
+			return
+		"repair":
+			if selected_castle >= 0 and game.allowed("defense", "repair"): game.send_cmd("repair", [selected_castle])
+			return
+		"mangano":
+			if selected_castle >= 0 and game.allowed("defense", "mangano"): start_action("mangano", selected_castle)
+			return
+		"oil":
+			if selected_castle >= 0 and game.allowed("defense", "oil"): start_action("oil", selected_castle)
+			return
+		"north":
+			yaw = 0.0  # il nord torna in alto, come sulla minimappa
+			return
+		"hide_ui":
+			game.hud.toggle_ui()
+			return
+		"rally_clear":
+			clear_flag()
+			return
+	match k:
 		KEY_F2:
 			select_army()
 		KEY_ESCAPE:
 			# prima annulla mira e selezione; se non c'è niente da annullare apre la pausa
 			if game.hud.build_menu.visible:
 				game.hud.build_menu.visible = false
+				return
+			if game.hud.help.visible:
+				game.hud.toggle_help()
+				return
+			if not pending.is_empty():
+				pending = {}  # si annulla solo la mira: l'armata resta selezionata
+				aim = {}
 				return
 			if pending.is_empty() and game.renderer.selected.is_empty() and selected_castle < 0:
 				game.hud.toggle_pause()
@@ -543,22 +616,8 @@ func _on_key(k: Key) -> void:
 			selected_castle = -1
 		KEY_SPACE:
 			focus_home()
-		KEY_T:
-			select_army()
-		KEY_G:
-			if selected_castle >= 0 and game.allowed("defense", "garrison"): game.send_cmd("garrison", [selected_castle])
-		KEY_R:
-			if selected_castle >= 0 and game.allowed("defense", "repair"): game.send_cmd("repair", [selected_castle])
-		KEY_M:
-			if selected_castle >= 0 and game.allowed("defense", "mangano"): start_action("mangano", selected_castle)
-		KEY_O:
-			if selected_castle >= 0 and game.allowed("defense", "oil"): start_action("oil", selected_castle)
 		KEY_F1:
 			game.hud.toggle_help()
-		KEY_H:
-			game.hud.toggle_ui()
-		RALLY_CLEAR_KEY:
-			clear_flag()
 
 
 # ---------------------------------------------------------------- gruppi e castelli, come in StarCraft

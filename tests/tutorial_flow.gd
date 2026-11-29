@@ -8,6 +8,7 @@ var main: Node
 
 
 func _init() -> void:
+	Settings.PATH = "user://prova_impostazioni.cfg"  # i progressi veri di chi gioca restano intatti
 	_run.call_deferred()
 
 
@@ -182,4 +183,4 @@ func _run() -> void:
 	check("Inizia a giocare chiude il tutorial", not is_instance_valid(t) or t.finished)
 	check("IA attiva dopo il tutorial", g.sim.ai_enabled == true)
 	print("FALLITI: ", fails)
-	quit(fails)
+	quit(mini(fails, 1))  # 256 errori darebbero 0: il codice di uscita è un byte

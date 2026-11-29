@@ -67,6 +67,7 @@ func _start_game() -> Game:
 	game = Game.new()
 	game.name = "Game"
 	add_child(game)
+	Updater.mark_ok()  # anche chi parte dalla riga di comando (--ospita, --connect) è arrivato fin qui
 	return game
 
 
@@ -111,5 +112,8 @@ func back_to_menu() -> void:
 	if game:
 		game.queue_free()
 		game = null
+	var old := multiplayer.multiplayer_peer
+	if old != null and not old is OfflineMultiplayerPeer:
+		old.close()  # chi era collegato lo sa subito, invece di aspettare il timeout
 	multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
 	_show_menu()

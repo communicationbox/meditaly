@@ -38,7 +38,7 @@ func start_solo(pref: int, pname: String, args: PackedStringArray) -> void:
 	is_server = true
 	_load_world()
 	_create_sim()
-	_assign(1, pref, pname)
+	_assign(1, pref, pname, Settings.token())
 	_enter_game()
 
 
@@ -186,7 +186,7 @@ func send_chat(text: String) -> void:
 
 @rpc("any_peer", "reliable")
 func c_chat(text: String) -> void:
-	if is_server:
+	if is_server and _rate_ok(multiplayer.get_remote_sender_id(), "chat", 2):
 		_chat(multiplayer.get_remote_sender_id(), text.substr(0, 120))
 
 
@@ -230,12 +230,14 @@ func start_host(port: int, pref: int, pname: String) -> void:
 		push_error("Impossibile aprire la porta %d" % port)
 		get_parent().call_deferred("back_to_menu")
 		return
+	multiplayer.multiplayer_peer = null  # con un peer attivo (anche quello offline) server_relay non si cambia
+	multiplayer.server_relay = false  # i client parlano solo col server: niente pacchetti girati agli altri
 	multiplayer.multiplayer_peer = peer
 	multiplayer.peer_disconnected.connect(_on_peer_left)
 	multiplayer.peer_connected.connect(func(id: int): _patient(peer, id))
 	_load_world()
 	_create_sim()
-	_assign(1, pref, pname)
+	_assign(1, pref, pname, Settings.token())
 	lobby = true
 	sim.lobby = true
 	_enter_game()
@@ -255,6 +257,8 @@ func start_host_loaded(port: int) -> bool:
 	if peer.create_server(port, 16) != OK:
 		push_error("Impossibile aprire la porta %d" % port)
 		return false
+	multiplayer.multiplayer_peer = null  # con un peer attivo (anche quello offline) server_relay non si cambia
+	multiplayer.server_relay = false  # i client parlano solo col server: niente pacchetti girati agli altri
 	multiplayer.multiplayer_peer = peer
 	multiplayer.peer_disconnected.connect(_on_peer_left)
 	multiplayer.peer_connected.connect(func(id: int): _patient(peer, id))
@@ -271,7 +275,7 @@ func start_host_loaded(port: int) -> bool:
 	for n: String in players:
 		if n != my_name:
 			left_names[n] = int(players[n])
-	_assign(1, int(d.house), my_name)
+	_assign(1, int(d.house), my_name, Settings.token())
 	lobby = true
 	sim.lobby = true
 	state = sim.state_array()
@@ -290,6 +294,8 @@ func start_dedicated(port: int, args: PackedStringArray) -> void:
 		print("ERRORE: porta %d non disponibile (%d)" % [port, err])
 		get_tree().quit(1)
 		return
+	multiplayer.multiplayer_peer = null  # con un peer attivo (anche quello offline) server_relay non si cambia
+	multiplayer.server_relay = false  # i client parlano solo col server: niente pacchetti girati agli altri
 	multiplayer.multiplayer_peer = peer
 	multiplayer.peer_disconnected.connect(_on_peer_left)
 	multiplayer.peer_connected.connect(func(id: int): _patient(peer, id))
@@ -314,10 +320,15 @@ func start_client(ip: String, port: int, pref: int, pname: String, args: PackedS
 	net_multiplayer = true
 	# l'Italia si genera prima di collegarsi: sono alcuni secondi in cui la rete non verrebbe
 	# servita, e il server chiuderebbe la connessione per timeout
-	_show_wait("Preparo l'Italia...")
-	await get_tree().process_frame
-	await get_tree().process_frame
-	_load_world()
+	if prebuilt_world != null and is_instance_valid(prebuilt_world):
+		_load_world()  # subito: il menu che la tiene si libera a fine fotogramma e la porterebbe con sé
+	else:
+		_show_wait("Preparo l'Italia...")
+		await get_tree().process_frame
+		await get_tree().process_frame
+		_load_world()
+	if not is_instance_valid(_wait_lbl):
+		_show_wait("")
 	if is_instance_valid(_wait_lbl):
 		_wait_lbl.text = "Connessione a %s..." % ip
 	var peer := ENetMultiplayerPeer.new()
@@ -328,7 +339,7 @@ func start_client(ip: String, port: int, pref: int, pname: String, args: PackedS
 	multiplayer.multiplayer_peer = peer
 	multiplayer.connected_to_server.connect(func():
 		_patient(peer, 1)
-		c_join.rpc_id(1, pname, pref))
+		c_join.rpc_id(1, pname, pref, Settings.token()))
 	multiplayer.connection_failed.connect(_connection_failed)
 	multiplayer.server_disconnected.connect(_connection_failed)
 
@@ -498,8 +509,23 @@ func send_cmd(kind: String, args: Array) -> void:
 
 @rpc("any_peer", "reliable")
 func c_cmd(kind: String, args: Array) -> void:
-	if is_server:
+	if is_server and _rate_ok(multiplayer.get_remote_sender_id(), "cmd", 30):
 		_exec_cmd(multiplayer.get_remote_sender_id(), kind, args)
+
+
+## Quanti messaggi al secondo accetta il server da ogni client: un client impazzito non lo blocca.
+var _rate: Dictionary = {}
+
+
+func _rate_ok(peer: int, kind: String, per_sec: int) -> bool:
+	var now := Time.get_ticks_msec() / 1000.0
+	var key := "%d:%s" % [peer, kind]
+	var r: Array = _rate.get(key, [now, 0])
+	if now - float(r[0]) >= 1.0:
+		r = [now, 0]
+	r[1] = int(r[1]) + 1
+	_rate[key] = r
+	return int(r[1]) <= per_sec
 
 
 func _exec_cmd(peer: int, kind: String, a: Array) -> void:
@@ -549,6 +575,11 @@ func _args_ok(kind: String, a: Array) -> bool:
 	for i in a.size():
 		if typeof(a[i]) != want[i]:
 			return false
+		# NaN e infinito passano clampf: un client modificato corromperebbe posizioni e snapshot
+		if want[i] == TYPE_VECTOR3 and not (a[i] as Vector3).is_finite():
+			return false
+	if kind == "order" and (a[0] as PackedInt32Array).size() > Defs.UNIT_CAP_MAX * 2:  # più di quanti soldati può avere una casata
+		return false
 	return true
 
 
@@ -565,9 +596,29 @@ func _clamp_p(p: Vector3) -> Vector3:
 var left_names: Dictionary = {}
 
 
-func _assign(peer: int, pref: int, pname: String) -> int:
+## Oltre questa dimensione un pacchetto decompresso non è credibile: si scarta invece di allocarlo.
+const MAX_RAW := 64 * 1024 * 1024
+
+
+func _assign(peer: int, pref: int, pname: String, token := "") -> int:
+	pname = pname.strip_edges().substr(0, 20)  # tagliato prima di cercarlo: se no un nome lungo non ritrova la sua casata
+	# due giocatori con lo stesso nome si ruberebbero la casata al rientro: il secondo diventa «Nome 2»
+	var taken := func(n: String) -> bool:
+		for t in Defs.HOUSE_COUNT:
+			if not bool(sim.houses[t].ai) and String(sim.houses[t].pname) == n:
+				return true
+		return false
+	if pname != "" and taken.call(pname):
+		var k := 2
+		while taken.call("%s %d" % [pname.substr(0, 17), k]):
+			k += 1
+		pname = "%s %d" % [pname.substr(0, 17), k]
 	var h: int = -1
 	var back: int = int(left_names.get(pname, -1)) if pname != "" else -1
+	# rientra nella sua casata solo chi ha la stessa chiave: il nome da solo lo può scrivere chiunque
+	var owner_token := String(sim.houses[back].get("token", "")) if back >= 0 else ""
+	if back >= 0 and owner_token != "" and owner_token != token:
+		back = -1
 	if back >= 0 and sim.houses[back].ai and sim.houses[back].alive:
 		pref = back
 		left_names.erase(pname)
@@ -584,19 +635,20 @@ func _assign(peer: int, pref: int, pname: String) -> int:
 	if h >= 0:
 		sim.houses[h].ai = false
 		sim.houses[h].peer = peer
-		sim.houses[h].pname = pname.substr(0, 20) if pname != "" else String(Defs.HOUSES[h].name)
+		sim.houses[h].pname = pname if pname != "" else String(Defs.HOUSES[h].name)
+		sim.houses[h].token = token
 		msg_all("%s prende il comando di %s" % [sim.houses[h].pname, Defs.HOUSES[h].name], Defs.HOUSES[h].color)
 	return h
 
 
 @rpc("any_peer", "reliable")
-func c_join(pname: String, pref: int) -> void:
+func c_join(pname: String, pref: int, token := "") -> void:
 	if not is_server:
 		return
 	var peer := multiplayer.get_remote_sender_id()
 	if peer_house.has(peer):
 		return
-	var h := _assign(peer, pref, pname)
+	var h := _assign(peer, pref, pname, token.substr(0, 64))
 	var raw := edit_log.to_byte_array()
 	r_welcome.rpc_id(peer, h, raw.compress(FileAccess.COMPRESSION_ZSTD), raw.size(), sim.state_array())
 	if lobby:
@@ -626,7 +678,7 @@ func r_welcome(house: int, edits: PackedByteArray, raw_size: int, st: Array) -> 
 		_wait_lbl.get_parent().queue_free()
 	if world == null:
 		_load_world()
-	if raw_size > 0:
+	if raw_size > 0 and raw_size <= MAX_RAW:
 		world.apply_edits(edits.decompress(raw_size, FileAccess.COMPRESSION_ZSTD).to_int64_array())
 	_enter_game()
 	print("Entrato in partita come casata ", house)
@@ -663,7 +715,8 @@ func r_edits(edits: PackedInt64Array, debris: bool) -> void:
 @rpc("authority", "reliable")
 func r_edits_z(data: PackedByteArray, raw_size: int, debris: bool) -> void:
 	if welcome_done:
-		_apply_edits(data.decompress(raw_size, FileAccess.COMPRESSION_ZSTD).to_int64_array(), debris)
+		if raw_size <= MAX_RAW:
+			_apply_edits(data.decompress(raw_size, FileAccess.COMPRESSION_ZSTD).to_int64_array(), debris)
 
 
 func fx_all(kind: String, p: Vector3, a: float) -> void:
@@ -825,7 +878,7 @@ func snapshot_all(buf: PackedByteArray, wheels: PackedFloat32Array, arrows: Pack
 func r_snapshot(data: PackedByteArray, raw_size: int, wheels: PackedFloat32Array, arrows: PackedFloat32Array) -> void:
 	if not welcome_done:
 		return
-	var buf := data.decompress(raw_size, FileAccess.COMPRESSION_FASTLZ) if raw_size > 0 else PackedByteArray()
+	var buf := data.decompress(raw_size, FileAccess.COMPRESSION_FASTLZ) if raw_size > 0 and raw_size <= MAX_RAW else PackedByteArray()
 	_apply_snapshot(buf, wheels, arrows)
 
 
@@ -935,7 +988,7 @@ func _process(dt: float) -> void:
 			_test_t = 0.0
 			var cid := -1
 			for i in castles.size():
-				if state[0][i][0] == my_house:
+				if state[0][i][Sim.CS_OWNER] == my_house:
 					cid = i
 					break
 			if cid >= 0:
@@ -969,27 +1022,27 @@ func castle_flag(id: int) -> Variant:
 func castle_owner(id: int) -> int:
 	if state.is_empty():
 		return castles[id].start_house
-	return state[0][id][0]
+	return state[0][id][Sim.CS_OWNER]
 
 
 func gold() -> int:
 	if state.is_empty() or my_house < 0:
 		return 0
-	return state[1][my_house][0]
+	return state[1][my_house][Sim.HS_GOLD]
 
 
 ## Fiorini al secondo spesi in riparazioni dalla mia casata.
 func repair_spend() -> float:
-	if state.is_empty() or my_house < 0 or (state[1][my_house] as Array).size() < 7:
+	if state.is_empty() or my_house < 0 or (state[1][my_house] as Array).size() <= Sim.HS_REPAIR:
 		return 0.0
-	return float(state[1][my_house][6])
+	return float(state[1][my_house][Sim.HS_REPAIR])
 
 
 ## Edifici in piedi della propria casata (bit = tipo di edificio).
 func shops() -> int:
-	if state.is_empty() or my_house < 0 or (state[1][my_house] as Array).size() < 8:
+	if state.is_empty() or my_house < 0 or (state[1][my_house] as Array).size() <= Sim.HS_SHOPS:
 		return 0
-	return int(state[1][my_house][7])
+	return int(state[1][my_house][Sim.HS_SHOPS])
 
 
 ## Edifici visti dal client: [id, tipo, padrone, x, z, base, fx, fz, avanzamento, in piedi].
@@ -1026,12 +1079,12 @@ func has_shop(type: int) -> bool:
 
 
 func faith_rate() -> float:
-	if state.is_empty() or my_house < 0 or (state[1][my_house] as Array).size() < 9:
+	if state.is_empty() or my_house < 0 or (state[1][my_house] as Array).size() <= Sim.HS_FAITH_RATE:
 		return 0.0
-	return float(state[1][my_house][8])
+	return float(state[1][my_house][Sim.HS_FAITH_RATE])
 
 
 func faith() -> int:
 	if state.is_empty() or my_house < 0:
 		return 0
-	return state[1][my_house][1]
+	return state[1][my_house][Sim.HS_FAITH]

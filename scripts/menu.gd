@@ -361,7 +361,7 @@ func _build_panel() -> void:
 		mb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		UiStyle.style_button(mb)
 		mb.add_theme_font_override("font", UiStyle.body_font())
-		mb.add_theme_font_size_override("font_size", 15)
+		mb.add_theme_font_size_override("font_size", UiStyle.MIN_TEXT)
 		mb.add_theme_color_override("font_pressed_color", UiStyle.GOLD)
 		mb.button_pressed = Settings.mode == k
 		mb.pressed.connect(func() -> void:
@@ -380,7 +380,9 @@ func _build_panel() -> void:
 	v.add_child(_gap(14))
 	var solo := _primary("Gioca contro l'IA", "Partita libera contro le altre casate")
 	solo.pressed.connect(func(): _go(func(): play_solo.emit(house, name_edit.text)))
+	name_edit.text_submitted.connect(func(_t: String): solo.pressed.emit())  # Invio nel nome: si gioca
 	v.add_child(solo)
+	solo.call_deferred("grab_focus")  # dalla tastiera: frecce per scegliere, Invio o Spazio per entrare
 	v.add_child(_gap(10))
 	# la storia ha lo stesso peso della partita libera
 	var tut := _primary("Storia", "L'ascesa del Conte di Borgo Spigolo: 12 missioni brevi raccontate dalla Gazzetta. Ogni missione aggiunge un pezzo di gioco: la prima insegna a giocare")
@@ -440,6 +442,7 @@ func _friends() -> Control:
 	var jb := _secondary("Entra in partita", "Se la tua casata è già presa, ti viene assegnata un'altra")
 	jb.custom_minimum_size.x = 170
 	jb.pressed.connect(func(): _go(func(): join.emit(ip_edit.text.strip_edges(), house, name_edit.text, Defs.PORT)))
+	ip_edit.text_submitted.connect(func(_t: String): jb.pressed.emit())
 	jr.add_child(jb)
 	box.add_child(jr)
 	return box
@@ -565,6 +568,7 @@ func _update_loading(dt: float) -> void:
 
 func _reveal() -> void:
 	revealed = true
+	Updater.mark_ok()  # menu pronto: l'avvio col pacchetto è riuscito, boot.gd non lo scarta
 	_loading.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_load_bar.size.x = _load_bar_bg.size.x - 4.0
 	_load_pct.text = "100%"
@@ -809,7 +813,8 @@ func _primary(text: String, tip: String) -> Button:
 	b.text = text
 	b.tooltip_text = tip
 	b.custom_minimum_size = Vector2(0, 58)
-	b.focus_mode = Control.FOCUS_NONE
+	b.focus_mode = Control.FOCUS_ALL  # nel menu si naviga anche da tastiera
+	b.add_theme_stylebox_override("focus", _focus_box())
 	b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	b.add_theme_font_override("font", UiStyle.title_font())
 	b.add_theme_font_size_override("font_size", 27)
@@ -824,10 +829,23 @@ func _primary(text: String, tip: String) -> Button:
 	b.add_theme_stylebox_override("normal", n)
 	b.add_theme_stylebox_override("hover", hv)
 	b.add_theme_stylebox_override("pressed", pr)
-	b.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
 	for k: String in ["font_color", "font_hover_color", "font_pressed_color"]:
 		b.add_theme_color_override(k, Color(0.17, 0.09, 0.03))
 	return b
+
+
+## Il riquadro dorato attorno al pulsante scelto da tastiera.
+func _focus_box() -> StyleBoxFlat:
+	var f := StyleBoxFlat.new()
+	f.draw_center = false
+	f.set_border_width_all(3)
+	f.border_color = Color(1.0, 0.9, 0.5)
+	f.set_corner_radius_all(6)
+	f.expand_margin_left = 3
+	f.expand_margin_right = 3
+	f.expand_margin_top = 3
+	f.expand_margin_bottom = 3
+	return f
 
 
 ## Pulsante piccolo per le voci di servizio (Impostazioni, Esci): il nome basta a dire cosa fa.
@@ -836,10 +854,11 @@ func _small(text: String, tip: String) -> Button:
 	b.text = text
 	b.tooltip_text = tip
 	b.custom_minimum_size = Vector2(118, 32)
-	b.focus_mode = Control.FOCUS_NONE
+	b.focus_mode = Control.FOCUS_ALL  # nel menu si naviga anche da tastiera
+	b.add_theme_stylebox_override("focus", _focus_box())
 	b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	b.add_theme_font_override("font", UiStyle.title_font())
-	b.add_theme_font_size_override("font_size", 15)
+	b.add_theme_font_size_override("font_size", UiStyle.MIN_TEXT)
 	UiStyle.style_button(b)
 	return b
 
@@ -851,7 +870,8 @@ func _secondary(text: String, tip: String, sub := "") -> Button:
 	b.name = text  # col sottotitolo il testo sta in una Label: il nome lo ritrova (anche nei test)
 	b.tooltip_text = tip
 	b.custom_minimum_size = Vector2(0, 48 if sub == "" else 60)
-	b.focus_mode = Control.FOCUS_NONE
+	b.focus_mode = Control.FOCUS_ALL  # nel menu si naviga anche da tastiera
+	b.add_theme_stylebox_override("focus", _focus_box())
 	b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	b.add_theme_font_override("font", UiStyle.title_font())
 	b.add_theme_font_size_override("font_size", 19)

@@ -8,9 +8,9 @@ class TruceSim:
 	var log_capture: Array = []
 	var splash_hits := 0
 	var splash_ex := ""
-	func _capture(c: Dictionary, team: int) -> void:
+	func _capture(c: Dictionary, team: int, bought := false) -> void:
 		log_capture.append([int(time), int(c.owner), team, String(c.name)])
-		super(c, team)
+		super(c, team, bought)
 	func _splash(p: Vector3, radius: float, dmg: float, team: int, src := SRC_POWER) -> void:
 		for u in ulist:
 			if u.team != team and u.hp > 0.0 and at_peace(team, u.team) and u.pos.distance_to(p) < radius:

@@ -10,8 +10,10 @@ var pool_i := 0
 
 
 func _ready() -> void:
-	for k in 18:
+	Settings.ensure_buses()
+	for k in VOICES:
 		var p := AudioStreamPlayer3D.new()
+		p.bus = Settings.BUS_SFX
 		p.unit_size = 45.0
 		p.max_distance = 700.0
 		p.attenuation_model = AudioStreamPlayer3D.ATTENUATION_INVERSE_DISTANCE
@@ -27,17 +29,17 @@ func _ready() -> void:
 		cache["whoosh"] = _whoosh(r)
 		cache["cannon"] = _noise_hit(r, 0.7, 0.2, 3.5, 700.0)
 		cache["moo"] = _moo()
-		cache["boing"] = _boing()
 		cache["quake"] = _noise_hit(r, 3.2, 0.05, 0.3, 90.0)
 		cache["horn"] = _horn()
 		cache["scream"] = _scream()
+		cache["no"] = _no()
 		_load_files()
 
 
 const SFX_DIR := "res://assets/sfx/"
-const FILES := ["boom", "boom_big", "cannon", "crash", "hit", "moo", "boing", "quake", "horn", "voice", "bell"]
+const FILES := ["boom", "boom_big", "cannon", "crash", "hit", "moo", "quake", "horn", "voice", "bell"]
 ## Volume di ogni file rispetto al sintetizzato che sostituisce (i file sono normalizzati al massimo).
-const FILE_DB := {"hit": -8.0, "crash": -4.0, "voice": -6.0, "moo": -2.0, "boing": -3.0, "bell": -4.0}
+const FILE_DB := {"hit": -8.0, "crash": -4.0, "voice": -6.0, "moo": -2.0, "bell": -4.0}
 
 
 static func _load_files() -> void:
@@ -52,11 +54,50 @@ static func _load_files() -> void:
 			cache[n] = list
 
 
+## Voci in tutto; le ultime RESERVED restano per i suoni grandi (crolli, corni, terremoti):
+## cento soldati che scavano non devono zittire il crollo della torre.
+const VOICES := 18
+const RESERVED := 4
+const BIG := ["boom_big", "horn", "quake", "bell", "crash", "cannon"]
+## Quante copie dello stesso suono insieme, e ogni quanto al massimo se ne fa partire uno.
+const MAX_SAME := {"hit": 3, "moo": 3, "voice": 3, "boom": 4}
+const MIN_GAP := {"hit": 0.06, "moo": 0.25, "voice": 0.2}
+var _last: Dictionary = {}
+
+
+func _free_voice(name_: String) -> AudioStreamPlayer3D:
+	var big := name_ in BIG
+	var n := pool.size() if big else pool.size() - RESERVED
+	var same := 0
+	for k in n:
+		var p := pool[k]
+		if p.playing and p.get_meta("snd", "") == name_:
+			same += 1
+	if same >= int(MAX_SAME.get(name_, 99)):
+		return null
+	for k in n:
+		var i := (pool_i + k) % n
+		if not pool[i].playing:
+			pool_i = (i + 1) % n
+			return pool[i]
+	if not big:
+		return null  # tutto occupato: un colpo in meno non se ne accorge nessuno
+	var p := pool[pool_i % n]  # un suono grande ruba la voce più vecchia
+	pool_i = (pool_i + 1) % n
+	return p
+
+
 func play(name_: String, at: Vector3, vol_db := 0.0, pitch_var := 0.12) -> void:
 	if not cache.has(name_):
 		return
-	var p := pool[pool_i]
-	pool_i = (pool_i + 1) % pool.size()
+	var now := Time.get_ticks_msec() / 1000.0
+	if now - float(_last.get(name_, -99.0)) < float(MIN_GAP.get(name_, 0.0)):
+		return
+	var p := _free_voice(name_)
+	if p == null:
+		return
+	_last[name_] = now
+	p.set_meta("snd", name_)
 	var st: Variant = cache[name_]
 	if st is Array:
 		p.stream = (st as Array)[randi() % (st as Array).size()]
@@ -64,7 +105,7 @@ func play(name_: String, at: Vector3, vol_db := 0.0, pitch_var := 0.12) -> void:
 	else:
 		p.stream = st
 	p.global_position = at
-	p.volume_db = vol_db
+	p.volume_db = minf(vol_db, 3.0)  # tetto ai suoni più forti: il limitatore del Master fa il resto
 	p.pitch_scale = randf_range(1.0 - pitch_var, 1.0 + pitch_var)
 	p.play()
 
@@ -74,11 +115,30 @@ func play_flat(name_: String, vol_db := 0.0) -> void:
 	if not cache.has(name_):
 		return
 	var p := AudioStreamPlayer.new()
-	p.stream = cache[name_]
+	p.bus = Settings.BUS_SFX
+	var st: Variant = cache[name_]
+	if st is Array:
+		p.stream = (st as Array)[randi() % (st as Array).size()]
+		vol_db += float(FILE_DB.get(name_, 0.0))
+	else:
+		p.stream = st
 	p.volume_db = vol_db
 	add_child(p)
 	p.finished.connect(p.queue_free)
 	p.play()
+
+
+## «No»: due note di legno che scendono, piano. Per un clic che non si può fare.
+static func _no() -> AudioStreamWAV:
+	var n := int(0.22 * RATE)
+	var out := PackedFloat32Array()
+	out.resize(n)
+	for i in n:
+		var t := float(i) / RATE
+		var f := 330.0 if t < 0.1 else 247.0
+		var local := fmod(t, 0.1) if t < 0.1 else t - 0.1
+		out[i] = (sin(TAU * f * t) + 0.3 * sin(TAU * f * 2.0 * t)) * exp(-local * 30.0) * 0.5
+	return _to_stream(out)
 
 
 ## L'urlo di chi vola: una voce rauca che sale, trema e si perde in lontananza.
@@ -152,18 +212,6 @@ static func _moo() -> AudioStreamWAV:
 		var saw := 2.0 * fmod(ph, 1.0) - 1.0
 		var form := saw * 0.6 + sin(TAU * ph * 2.0) * 0.25 + sin(TAU * ph * 3.0) * 0.15
 		out[i] = form * smoothstep(0.0, 0.1, t) * smoothstep(1.0, 0.7, t) * 0.7
-	return _to_stream(out)
-
-
-static func _boing() -> AudioStreamWAV:
-	var n := int(0.5 * RATE)
-	var out := PackedFloat32Array()
-	out.resize(n)
-	var ph := 0.0
-	for i in n:
-		var t := float(i) / n
-		ph += (140.0 + 180.0 * t + sin(t * 30.0) * 40.0) / RATE
-		out[i] = sin(TAU * ph) * exp(-t * 3.5) * 0.7
 	return _to_stream(out)
 
 

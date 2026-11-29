@@ -157,7 +157,10 @@ func _process(dt: float) -> void:
 
 func _waves() -> void:
 	var atk: Dictionary = m.setup.get("attack", {})
-	if atk.is_empty() or sim.time - start_time < next_wave:
+	if atk.is_empty():
+		return
+	_wave_regroup(int(atk.house))
+	if sim.time - start_time < next_wave:
 		return
 	var times := int(atk.get("times", 1 if not atk.has("every") else 99))
 	if waves_sent >= times:
@@ -165,9 +168,27 @@ func _waves() -> void:
 		return
 	wave_units.append_array(sim.story_attack(int(atk.house), atk.units, Campaign.HOME_CASTLE))
 	waves_sent += 1
+	_last_wave_at = sim.time - start_time
 	next_wave = next_wave + float(atk.get("every", 1e9))
 	if game.hud:
 		game.hud.notify("Arrivano %s!" % String(sim.houses[int(atk.house)].pname), UiStyle.DANGER_TEXT, 4.0)
+
+
+var _regroup_t := 0.0
+var _last_wave_at := 0.0
+
+
+## Ogni 10 s chi delle ondate è rimasto fermo (incastrato, o ha perso l'ordine) riparte verso Borgo Spigolo.
+func _wave_regroup(team: int) -> void:
+	if wave_units.is_empty() or sim.time < _regroup_t:
+		return
+	_regroup_t = sim.time + 10.0
+	var ids := PackedInt32Array()
+	for u: Sim.U in wave_units:
+		if u.hp > 0.0 and not u.has_order and u.tgt == null:
+			ids.append(u.id)
+	if not ids.is_empty():
+		sim.cmd_order(team, ids, game.castles[Campaign.HOME_CASTLE].center, false)
 
 
 func _owns(ids: Array) -> bool:
@@ -188,8 +209,12 @@ func won() -> bool:
 		"waves":
 			if waves_sent < int(m.setup.attack.times):
 				return false
+			# chi resta incastrato lontano da Borgo Spigolo dopo un minuto conta come scappato:
+			# se no un bandito fermo su una collina terrebbe aperta la missione per sempre
+			var home: Vector3 = game.castles[Campaign.HOME_CASTLE].center
+			var late := sim.time - start_time > _last_wave_at + 60.0
 			for u: Sim.U in wave_units:
-				if u.hp > 0.0:
+				if u.hp > 0.0 and (not late or u.pos.distance_to(home) < 90.0):
 					return false
 			return true
 	return false
